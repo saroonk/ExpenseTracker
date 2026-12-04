@@ -1,0 +1,108 @@
+:root {
+    --ink: #1a2332;
+    --muted: #5c6778;
+    --paper: #eef1f4;
+    --panel: #ffffff;
+    --line: #d5dce4;
+    --accent: #1f4e79;
+    --accent-hover: #173b5c;
+    --danger: #9b2c2c;
+}
+
+.app-body {
+    min-height: 100vh;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+.app-header {
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+}
+
+.navbar-brand {
+    color: var(--ink);
+    font-weight: 650;
+    letter-spacing: -0.02em;
+}
+
+.navbar-brand:hover {
+    color: var(--accent);
+}
+
+.nav-link,
+.btn-link.nav-link {
+    color: var(--muted);
+    text-decoration: none;
+}
+
+.nav-link:hover,
+.btn-link.nav-link:hover {
+    color: var(--accent);
+}
+
+.nav-user {
+    color: var(--ink);
+    font-size: 0.95rem;
+}
+
+.btn-primary {
+    --bs-btn-bg: var(--accent);
+    --bs-btn-border-color: var(--accent);
+    --bs-btn-hover-bg: var(--accent-hover);
+    --bs-btn-hover-border-color: var(--accent-hover);
+    --bs-btn-active-bg: var(--accent-hover);
+    --bs-btn-active-border-color: var(--accent-hover);
+}
+
+.auth-wrap {
+    display: flex;
+    justify-content: center;
+}
+
+.auth-panel {
+    width: 100%;
+    max-width: 26rem;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    padding: 1.75rem;
+}
+
+.auth-panel h1 {
+    font-size: 1.5rem;
+    margin-bottom: 0.35rem;
+}
+
+.auth-lead,
+.auth-footer,
+.form-text {
+    color: var(--muted);
+}
+
+.auth-footer {
+    margin-top: 1.25rem;
+    margin-bottom: 0;
+}
+
+.invalid-feedback {
+    color: var(--danger);
+}
+
+.dashboard-placeholder h1 {
+    font-size: 1.6rem;
+}
+
+.dashboard-placeholder p {
+    color: var(--muted);
+    margin-bottom: 0;
+}
+
+@media (max-width: 576px) {
+    .auth-panel {
+        border: 0;
+        background: transparent;
+        padding: 0;
+    }
+}
