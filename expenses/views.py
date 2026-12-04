@@ -1,10 +1,20 @@
+import calendar
+from decimal import Decimal
+
+from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
-from django.shortcuts import redirect, render
+from django.core.paginator import Paginator
+from django.db import IntegrityError
+from django.db.models import Count, Sum
+from django.db.models.functions import Coalesce
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
-from .forms import LoginForm, RegisterForm
+from .forms import ExpenseFilterForm, ExpenseForm, LoginForm, RegisterForm
+from .models import Expense
 
 
 def _safe_next_url(request, candidate):
@@ -69,4 +79,170 @@ def logout_view(request):
 
 @login_required
 def dashboard(request):
-    return render(request, 'dashboard.html')
+    today = timezone.localdate()
+    month_start = today.replace(day=1)
+    _, last_day = calendar.monthrange(today.year, today.month)
+    month_end = today.replace(day=last_day)
+
+    monthly_expenses = Expense.objects.filter(
+        user=request.user,
+        date__gte=month_start,
+        date__lte=month_end,
+    )
+
+    monthly_summary = monthly_expenses.aggregate(
+        total_spent=Coalesce(Sum('amount'), Decimal('0.00')),
+        expense_count=Count('id'),
+    )
+
+    category_breakdown = list(
+        monthly_expenses.values('category__name')
+        .annotate(total=Sum('amount'))
+        .order_by('-total', 'category__name')
+    )
+
+    recent_expenses = list(
+        Expense.objects.filter(user=request.user)
+        .select_related('category')
+        .order_by('-date', '-created_at')[:5]
+    )
+
+    chart_data = {
+        'labels': [item['category__name'] for item in category_breakdown],
+        'values': [float(item['total']) for item in category_breakdown],
+    }
+
+    return render(
+        request,
+        'dashboard.html',
+        {
+            'page_title': 'Dashboard',
+            'current_month_label': today.strftime('%B %Y'),
+            'total_spent': monthly_summary['total_spent'],
+            'expense_count': monthly_summary['expense_count'],
+            'category_breakdown': category_breakdown,
+            'recent_expenses': recent_expenses,
+            'chart_data': chart_data,
+        },
+    )
+
+
+@login_required
+def expense_list(request):
+    filter_form = ExpenseFilterForm(request.GET)
+    active_filters = []
+
+    if filter_form.is_valid():
+        expenses_qs = (
+            Expense.objects.filter(user=request.user)
+            .select_related('category')
+            .order_by('-date', '-created_at')
+        )
+        search = filter_form.cleaned_data.get('search')
+        category = filter_form.cleaned_data.get('category')
+        from_date = filter_form.cleaned_data.get('from_date')
+        to_date = filter_form.cleaned_data.get('to_date')
+
+        if search:
+            expenses_qs = expenses_qs.filter(title__icontains=search)
+            active_filters.append({'label': 'Search', 'value': search})
+        if category is not None:
+            expenses_qs = expenses_qs.filter(category_id=category.pk)
+            active_filters.append({'label': 'Category', 'value': category.name})
+        if from_date is not None:
+            expenses_qs = expenses_qs.filter(date__gte=from_date)
+            active_filters.append({'label': 'From', 'value': from_date.strftime('%d %b %Y')})
+        if to_date is not None:
+            expenses_qs = expenses_qs.filter(date__lte=to_date)
+            active_filters.append({'label': 'To', 'value': to_date.strftime('%d %b %Y')})
+    else:
+        expenses_qs = Expense.objects.none()
+
+    paginator = Paginator(expenses_qs, 15)
+    page_obj = paginator.get_page(request.GET.get('page'))
+
+    query_params = request.GET.copy()
+    query_params.pop('page', None)
+    filter_query = query_params.urlencode()
+
+    return render(
+        request,
+        'expenses/expense_list.html',
+        {
+            'page_title': 'Expenses',
+            'page_obj': page_obj,
+            'expenses': page_obj,
+            'filter_form': filter_form,
+            'active_filters': active_filters,
+            'has_active_filters': bool(active_filters),
+            'filter_query': filter_query,
+        },
+    )
+
+
+def _handle_expense_form(request, expense=None):
+    is_edit = expense is not None
+    if request.method == 'POST':
+        form = ExpenseForm(request.POST, instance=expense)
+        if form.is_valid():
+            saved_expense = form.save(commit=False)
+            saved_expense.user = request.user
+            try:
+                saved_expense.save()
+            except IntegrityError:
+                form.add_error(
+                    None,
+                    'Unable to save this expense. Please verify your entries and try again.',
+                )
+            else:
+                action = 'updated' if is_edit else 'added'
+                messages.success(request, f'Expense {action} successfully.')
+                return redirect('expense_list')
+        messages.error(request, 'Please correct the errors below.')
+    else:
+        form = ExpenseForm(instance=expense)
+
+    return render(
+        request,
+        'expenses/expense_form.html',
+        {
+            'form': form,
+            'expense': expense,
+            'page_title': 'Edit Expense' if is_edit else 'Add Expense',
+            'is_edit': is_edit,
+        },
+    )
+
+
+@login_required
+def expense_create(request):
+    return _handle_expense_form(request)
+
+
+@login_required
+def expense_edit(request, pk):
+    expense = get_object_or_404(Expense, pk=pk, user=request.user)
+    return _handle_expense_form(request, expense=expense)
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_delete(request, pk):
+    expense = get_object_or_404(Expense, pk=pk, user=request.user)
+    if request.method == 'POST':
+        try:
+            expense.delete()
+        except IntegrityError:
+            messages.error(request, 'This expense could not be deleted right now.')
+            return redirect('expense_list')
+        messages.success(request, 'Expense deleted successfully.')
+        return redirect('expense_list')
+
+    return render(
+        request,
+        'expenses/expense_confirm_delete.html',
+        {
+            'expense': expense,
+            'page_title': 'Delete Expense',
+        },
+    )

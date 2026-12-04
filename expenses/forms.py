@@ -1,4 +1,11 @@
+from decimal import Decimal
+
+from django import forms
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
+from django.core.validators import MaxLengthValidator
+from django.utils import timezone
+
+from .models import Category, Expense
 
 
 class RegisterForm(UserCreationForm):
@@ -36,3 +43,144 @@ class LoginForm(AuthenticationForm):
             'class': 'form-control',
             'autocomplete': 'current-password',
         })
+
+
+def _mark_invalid_fields(form):
+    if form.is_bound:
+        for field_name in form.errors:
+            if field_name in form.fields:
+                existing = form.fields[field_name].widget.attrs.get('class', '')
+                if 'is-invalid' not in existing:
+                    form.fields[field_name].widget.attrs['class'] = f'{existing} is-invalid'.strip()
+
+
+class ExpenseForm(forms.ModelForm):
+    """Form for creating and editing user expenses."""
+
+    class Meta:
+        model = Expense
+        fields = ['title', 'amount', 'category', 'date', 'note']
+        widgets = {
+            'title': forms.TextInput(attrs={
+                'class': 'form-control',
+                'placeholder': 'e.g. Grocery shopping',
+                'maxlength': '200',
+            }),
+            'amount': forms.NumberInput(attrs={
+                'class': 'form-control',
+                'step': '0.01',
+                'min': '0.01',
+                'placeholder': '0.00',
+            }),
+            'category': forms.Select(attrs={
+                'class': 'form-select',
+            }),
+            'date': forms.DateInput(
+                format='%Y-%m-%d',
+                attrs={
+                    'type': 'date',
+                    'class': 'form-control',
+                },
+            ),
+            'note': forms.Textarea(attrs={
+                'class': 'form-control',
+                'rows': 3,
+                'maxlength': '1000',
+                'placeholder': 'Optional details about this expense',
+            }),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['category'].queryset = Category.objects.all()
+        self.fields['category'].empty_label = 'Select a category'
+        self.fields['note'].validators.append(
+            MaxLengthValidator(1000, message='Note cannot exceed 1000 characters.')
+        )
+        if not self.instance.pk and not self.is_bound:
+            self.initial.setdefault('date', timezone.localdate())
+        _mark_invalid_fields(self)
+
+    def clean_title(self):
+        title = (self.cleaned_data.get('title') or '').strip()
+        if not title:
+            raise forms.ValidationError('Title cannot be empty or whitespace only.')
+        return title
+
+    def clean_amount(self):
+        amount = self.cleaned_data.get('amount')
+        if amount is not None and amount <= Decimal('0'):
+            raise forms.ValidationError('Amount must be greater than zero.')
+        return amount
+
+    def clean_note(self):
+        return (self.cleaned_data.get('note') or '').strip()
+
+
+class ExpenseFilterForm(forms.Form):
+    """GET filter form for searching and filtering user expenses."""
+
+    search = forms.CharField(
+        required=False,
+        max_length=200,
+        widget=forms.TextInput(attrs={
+            'type': 'search',
+            'class': 'form-control form-control-sm',
+            'maxlength': '200',
+            'placeholder': 'Search title...',
+            'aria-label': 'Search expense title',
+        }),
+    )
+    category = forms.ModelChoiceField(
+        queryset=Category.objects.all(),
+        required=False,
+        empty_label='All Categories',
+        widget=forms.Select(attrs={
+            'class': 'form-select form-select-sm',
+            'aria-label': 'Filter by category',
+        }),
+        error_messages={
+            'invalid_choice': 'Selected category does not exist.',
+        },
+    )
+    from_date = forms.DateField(
+        required=False,
+        widget=forms.DateInput(
+            format='%Y-%m-%d',
+            attrs={
+                'type': 'date',
+                'class': 'form-control form-control-sm',
+                'aria-label': 'From date',
+            },
+        ),
+        error_messages={
+            'invalid': 'Enter a valid From Date.',
+        },
+    )
+    to_date = forms.DateField(
+        required=False,
+        widget=forms.DateInput(
+            format='%Y-%m-%d',
+            attrs={
+                'type': 'date',
+                'class': 'form-control form-control-sm',
+                'aria-label': 'To date',
+            },
+        ),
+        error_messages={
+            'invalid': 'Enter a valid To Date.',
+        },
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['category'].queryset = Category.objects.all()
+        _mark_invalid_fields(self)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        from_date = cleaned_data.get('from_date')
+        to_date = cleaned_data.get('to_date')
+        if from_date and to_date and from_date > to_date:
+            raise forms.ValidationError('From Date cannot be later than To Date.')
+        return cleaned_data

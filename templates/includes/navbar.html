@@ -1,0 +1,22 @@
+<header class="app-topbar">
+    <div class="topbar-left">
+        <button
+            type="button"
+            class="btn-icon d-md-none"
+            id="sidebarToggle"
+            aria-controls="appSidebar"
+            aria-expanded="false"
+            aria-label="Open navigation menu"
+        >
+            <i class="fa-solid fa-bars" aria-hidden="true"></i>
+        </button>
+        <h1 class="topbar-title">{{ page_title|default:"Expense Tracker" }}</h1>
+    </div>
+
+    <div class="topbar-right">
+        <span class="topbar-user" aria-label="Signed in user">
+            <i class="fa-regular fa-user" aria-hidden="true"></i>
+            <span>{{ user.username }}</span>
+        </span>
+    </div>
+</header>

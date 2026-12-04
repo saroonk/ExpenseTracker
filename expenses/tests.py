@@ -1,6 +1,18 @@
+from datetime import date, timedelta
+from decimal import Decimal
+import json
+import re
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
+from django.contrib.staticfiles import finders
+from django.db import IntegrityError
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
+
+from .models import Category, Expense
+from .templatetags.currency_filters import inr
 
 User = get_user_model()
 
@@ -104,3 +116,923 @@ class AuthenticationTests(TestCase):
             'next': 'https://evil.example/phish',
         })
         self.assertRedirects(response, self.dashboard_url)
+
+
+class LayoutAndNavigationTests(TestCase):
+    def setUp(self):
+        self.password = 'LedgerOak-92!'
+        self.user = User.objects.create_user(
+            username='alice',
+            password=self.password,
+        )
+        self.login_url = reverse('login')
+        self.register_url = reverse('register')
+        self.logout_url = reverse('logout')
+        self.dashboard_url = reverse('dashboard')
+        self.expense_list_url = reverse('expense_list')
+
+    def test_expense_list_requires_authentication(self):
+        response = self.client.get(self.expense_list_url)
+        self.assertRedirects(
+            response,
+            f'{self.login_url}?next={self.expense_list_url}',
+        )
+
+    def test_authenticated_dashboard_renders_layout_and_active_nav(self):
+        self.client.login(username='alice', password=self.password)
+        response = self.client.get(self.dashboard_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'base.html')
+        self.assertTemplateUsed(response, 'includes/sidebar.html')
+        self.assertTemplateUsed(response, 'includes/navbar.html')
+        self.assertTemplateUsed(response, 'dashboard.html')
+        self.assertContains(response, 'id="appSidebar"')
+        self.assertContains(response, 'id="sidebarToggle"')
+        self.assertContains(response, 'alice')
+        self.assertContains(response, f'action="{self.logout_url}"')
+        self.assertContains(response, 'csrfmiddlewaretoken')
+        self.assertContains(response, f'href="{self.dashboard_url}"')
+        self.assertContains(response, f'href="{self.expense_list_url}"')
+        self.assertContains(response, 'sidebar-link is-active')
+        self.assertContains(response, 'aria-current="page"')
+        self.assertContains(response, '/static/css/style.css')
+        self.assertContains(response, '/static/js/main.js')
+        self.assertContains(response, 'bootstrap@5.3')
+        self.assertContains(response, 'font-awesome/6.4')
+
+    def test_authenticated_expense_list_renders_layout_and_active_nav(self):
+        self.client.login(username='alice', password=self.password)
+        response = self.client.get(self.expense_list_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'base.html')
+        self.assertTemplateUsed(response, 'includes/sidebar.html')
+        self.assertTemplateUsed(response, 'includes/navbar.html')
+        self.assertTemplateUsed(response, 'expenses/expense_list.html')
+        self.assertContains(response, '<h1 class="topbar-title">Expenses</h1>', html=True)
+        self.assertContains(response, 'aria-current="page"')
+
+    def test_auth_pages_exclude_authenticated_sidebar_and_navbar(self):
+        for url in (self.login_url, self.register_url):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertTemplateNotUsed(response, 'includes/sidebar.html')
+            self.assertTemplateNotUsed(response, 'includes/navbar.html')
+            self.assertNotContains(response, 'id="appSidebar"')
+            self.assertNotContains(response, 'id="sidebarToggle"')
+
+    def test_static_files_are_discoverable(self):
+        self.assertIsNotNone(finders.find('css/style.css'))
+        self.assertIsNotNone(finders.find('js/main.js'))
+
+
+class ExpenseCRUDTests(TestCase):
+    def setUp(self):
+        self.password = 'LedgerOak-92!'
+        self.alice = User.objects.create_user(username='alice', password=self.password)
+        self.bob = User.objects.create_user(username='bob', password=self.password)
+        self.food = Category.objects.get(name='Food')
+        self.transport = Category.objects.get(name='Transport')
+        self.login_url = reverse('login')
+        self.list_url = reverse('expense_list')
+        self.create_url = reverse('expense_create')
+
+    def _create_expense(self, user, **overrides):
+        data = {
+            'user': user,
+            'title': 'Lunch',
+            'amount': Decimal('250.00'),
+            'category': self.food,
+            'date': timezone.localdate(),
+            'note': '',
+        }
+        data.update(overrides)
+        return Expense.objects.create(**data)
+
+    def test_unauthenticated_access_redirects_to_login(self):
+        expense = self._create_expense(self.alice)
+        urls = [
+            self.list_url,
+            self.create_url,
+            reverse('expense_edit', args=[expense.pk]),
+            reverse('expense_delete', args=[expense.pk]),
+        ]
+        for url in urls:
+            response = self.client.get(url)
+            self.assertRedirects(response, f'{self.login_url}?next={url}')
+
+    def test_create_expense_valid_historical_and_empty_note(self):
+        self.client.login(username='alice', password=self.password)
+        past_date = (timezone.localdate() - timedelta(days=10)).isoformat()
+        response = self.client.post(self.create_url, {
+            'title': '  Metro Card Recharge  ',
+            'amount': '1500.50',
+            'category': self.transport.pk,
+            'date': past_date,
+            'note': '   ',
+            'user': self.bob.pk,
+        })
+        self.assertRedirects(response, self.list_url)
+        expense = Expense.objects.get()
+        self.assertEqual(expense.user, self.alice)
+        self.assertEqual(expense.title, 'Metro Card Recharge')
+        self.assertEqual(expense.amount, Decimal('1500.50'))
+        self.assertEqual(expense.category, self.transport)
+        self.assertEqual(expense.date.isoformat(), past_date)
+        self.assertEqual(expense.note, '')
+
+    def test_create_expense_default_date_is_today(self):
+        self.client.login(username='alice', password=self.password)
+        response = self.client.get(self.create_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['form'].initial['date'], timezone.localdate())
+
+    def test_expense_list_shows_only_current_user_ordered_and_paginated(self):
+        today = date(2026, 12, 4)
+        yesterday = date(2026, 12, 3)
+        self._create_expense(self.bob, title='Bob Secret Expense', date=today)
+        first = self._create_expense(self.alice, title='Alice Older', date=yesterday)
+        second = self._create_expense(self.alice, title='Alice Same Day First', date=today)
+        third = self._create_expense(self.alice, title='Alice Same Day Second', date=today)
+
+        self.client.login(username='alice', password=self.password)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Alice Same Day Second')
+        self.assertNotContains(response, 'Bob Secret Expense')
+        self.assertEqual(list(response.context['expenses']), [third, second, first])
+
+        # Verify pagination at 10 items per page
+        for idx in range(9):
+            self._create_expense(self.alice, title=f'Extra {idx}', date=yesterday)
+        page1 = self.client.get(self.list_url)
+        page2 = self.client.get(f'{self.list_url}?page=2')
+        self.assertEqual(len(page1.context['expenses']), 10)
+        self.assertEqual(len(page2.context['expenses']), 2)
+        self.assertContains(page1, 'Page 1 of 2')
+
+    def test_expense_list_uses_select_related_without_n_plus_one(self):
+        for idx in range(5):
+            self._create_expense(
+                self.alice,
+                title=f'Item {idx}',
+                category=self.food if idx % 2 == 0 else self.transport,
+            )
+        self.client.login(username='alice', password=self.password)
+        # Session + user + count + expenses(join category) + category dropdown = 5 queries
+        with self.assertNumQueries(5):
+            response = self.client.get(self.list_url)
+            self.assertEqual(response.status_code, 200)
+
+    def test_expense_list_empty_state(self):
+        self.client.login(username='alice', password=self.password)
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'No expenses recorded yet')
+
+    def test_edit_expense(self):
+        expense = self._create_expense(self.alice, title='Old Title', amount=Decimal('100.00'))
+        self.client.login(username='alice', password=self.password)
+        edit_url = reverse('expense_edit', args=[expense.pk])
+
+        get_resp = self.client.get(edit_url)
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertContains(get_resp, 'Old Title')
+
+        post_resp = self.client.post(edit_url, {
+            'title': 'Updated Dinner',
+            'amount': '425.75',
+            'category': self.transport.pk,
+            'date': '2026-11-30',
+            'note': 'Cab home',
+            'user': self.bob.pk,
+        })
+        self.assertRedirects(post_resp, self.list_url)
+        expense.refresh_from_db()
+        self.assertEqual(expense.title, 'Updated Dinner')
+        self.assertEqual(expense.amount, Decimal('425.75'))
+        self.assertEqual(expense.category, self.transport)
+        self.assertEqual(expense.date, date(2026, 11, 30))
+        self.assertEqual(expense.note, 'Cab home')
+        self.assertEqual(expense.user, self.alice)
+
+    def test_delete_expense_requires_post_and_deletes_record(self):
+        expense = self._create_expense(self.alice, title='To Delete')
+        self.client.login(username='alice', password=self.password)
+        delete_url = reverse('expense_delete', args=[expense.pk])
+
+        get_resp = self.client.get(delete_url)
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertTemplateUsed(get_resp, 'expenses/expense_confirm_delete.html')
+        self.assertTrue(Expense.objects.filter(pk=expense.pk).exists())
+
+        post_resp = self.client.post(delete_url)
+        self.assertRedirects(post_resp, self.list_url)
+        self.assertFalse(Expense.objects.filter(pk=expense.pk).exists())
+
+    def test_cannot_access_other_users_or_nonexistent_expense(self):
+        bobs_expense = self._create_expense(self.bob, title='Bob Only')
+        self.client.login(username='alice', password=self.password)
+
+        for url in (
+            reverse('expense_edit', args=[bobs_expense.pk]),
+            reverse('expense_delete', args=[bobs_expense.pk]),
+            reverse('expense_edit', args=[999999]),
+            reverse('expense_delete', args=[999999]),
+        ):
+            self.assertEqual(self.client.get(url).status_code, 404)
+            self.assertEqual(self.client.post(url, {'title': 'Hack'}).status_code, 404)
+
+        self.assertTrue(Expense.objects.filter(pk=bobs_expense.pk).exists())
+
+    def test_validation_rejects_invalid_amounts(self):
+        self.client.login(username='alice', password=self.password)
+        today = timezone.localdate().isoformat()
+        for bad_amount in ('0', '0.00', '-15.50', 'abc', '12.345'):
+            response = self.client.post(self.create_url, {
+                'title': 'Coffee',
+                'amount': bad_amount,
+                'category': self.food.pk,
+                'date': today,
+                'note': '',
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.context['form'].errors.get('amount'))
+        self.assertEqual(Expense.objects.count(), 0)
+
+    def test_validation_rejects_empty_and_whitespace_title(self):
+        self.client.login(username='alice', password=self.password)
+        today = timezone.localdate().isoformat()
+        for bad_title in ('', '   ', '\t\n'):
+            response = self.client.post(self.create_url, {
+                'title': bad_title,
+                'amount': '50.00',
+                'category': self.food.pk,
+                'date': today,
+                'note': '',
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.context['form'].errors.get('title'))
+        self.assertEqual(Expense.objects.count(), 0)
+
+    def test_validation_rejects_missing_category_and_invalid_date(self):
+        self.client.login(username='alice', password=self.password)
+        response_no_cat = self.client.post(self.create_url, {
+            'title': 'Lunch',
+            'amount': '120.00',
+            'category': '',
+            'date': timezone.localdate().isoformat(),
+            'note': '',
+        })
+        self.assertEqual(response_no_cat.status_code, 200)
+        self.assertTrue(response_no_cat.context['form'].errors.get('category'))
+
+        response_bad_date = self.client.post(self.create_url, {
+            'title': 'Lunch',
+            'amount': '120.00',
+            'category': self.food.pk,
+            'date': 'not-a-date',
+            'note': '',
+        })
+        self.assertEqual(response_bad_date.status_code, 200)
+        self.assertTrue(response_bad_date.context['form'].errors.get('date'))
+        self.assertEqual(Expense.objects.count(), 0)
+
+    def test_inr_currency_formatting(self):
+        self.assertEqual(inr(Decimal('50')), '₹50.00')
+        self.assertEqual(inr(Decimal('1500.5')), '₹1,500.50')
+        self.assertEqual(inr(Decimal('123456.78')), '₹1,23,456.78')
+
+
+class ExpenseSearchAndFilterTests(TestCase):
+    def setUp(self):
+        self.password = 'LedgerOak-92!'
+        self.alice = User.objects.create_user(username='alice', password=self.password)
+        self.bob = User.objects.create_user(username='bob', password=self.password)
+        self.food = Category.objects.get(name='Food')
+        self.transport = Category.objects.get(name='Transport')
+        self.bills = Category.objects.get(name='Bills')
+        self.list_url = reverse('expense_list')
+
+        self.e1 = Expense.objects.create(
+            user=self.alice,
+            title='Food expenses',
+            amount=Decimal('320.00'),
+            category=self.food,
+            date=date(2026, 12, 1),
+        )
+        self.e2 = Expense.objects.create(
+            user=self.alice,
+            title='Monthly food shopping',
+            amount=Decimal('2450.00'),
+            category=self.food,
+            date=date(2026, 12, 10),
+        )
+        self.e3 = Expense.objects.create(
+            user=self.alice,
+            title='Metro pass',
+            amount=Decimal('800.00'),
+            category=self.transport,
+            date=date(2026, 12, 15),
+        )
+        self.e4 = Expense.objects.create(
+            user=self.alice,
+            title='Electricity bill',
+            amount=Decimal('1600.00'),
+            category=self.bills,
+            date=date(2026, 12, 20),
+        )
+        self.bob_food = Expense.objects.create(
+            user=self.bob,
+            title='Bob food delivery',
+            amount=Decimal('450.00'),
+            category=self.food,
+            date=date(2026, 12, 10),
+        )
+
+        self.client.login(username='alice', password=self.password)
+
+    def test_category_filtering(self):
+        response = self.client.get(self.list_url, {'category': self.food.pk})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context['expenses']), [self.e2, self.e1])
+
+        all_resp = self.client.get(self.list_url, {'category': ''})
+        self.assertEqual(list(all_resp.context['expenses']), [self.e4, self.e3, self.e2, self.e1])
+
+    def test_from_date_filtering(self):
+        response = self.client.get(self.list_url, {'from_date': '2026-12-15'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context['expenses']), [self.e4, self.e3])
+
+    def test_to_date_filtering_inclusive(self):
+        response = self.client.get(self.list_url, {'to_date': '2026-12-10'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context['expenses']), [self.e2, self.e1])
+
+    def test_combined_date_range_filtering(self):
+        response = self.client.get(self.list_url, {
+            'from_date': '2026-12-10',
+            'to_date': '2026-12-15',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context['expenses']), [self.e3, self.e2])
+
+    def test_partial_and_case_insensitive_title_search_with_trimming(self):
+        resp_lower = self.client.get(self.list_url, {'search': 'food'})
+        self.assertEqual(list(resp_lower.context['expenses']), [self.e2, self.e1])
+
+        resp_upper_trimmed = self.client.get(self.list_url, {'search': '  FOOD  '})
+        self.assertEqual(list(resp_upper_trimmed.context['expenses']), [self.e2, self.e1])
+
+        resp_empty = self.client.get(self.list_url, {'search': '   '})
+        self.assertEqual(list(resp_empty.context['expenses']), [self.e4, self.e3, self.e2, self.e1])
+
+    def test_combining_all_filters_and_user_isolation(self):
+        response = self.client.get(self.list_url, {
+            'search': 'food',
+            'category': self.food.pk,
+            'from_date': '2026-12-05',
+            'to_date': '2026-12-15',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context['expenses']), [self.e2])
+        self.assertNotContains(response, 'Bob food delivery')
+        self.assertContains(response, 'value="food"')
+        self.assertContains(response, 'value="2026-12-05"')
+        self.assertContains(response, 'value="2026-12-15"')
+
+    def test_invalid_category_rejected_safely(self):
+        for bad_category in ('abc', '999999'):
+            response = self.client.get(self.list_url, {'category': bad_category})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(list(response.context['expenses']), [])
+            self.assertTrue(response.context['filter_form'].errors.get('category'))
+            self.assertContains(response, 'Selected category does not exist.')
+
+    def test_invalid_date_input_rejected_safely(self):
+        response = self.client.get(self.list_url, {'from_date': 'not-a-date'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context['expenses']), [])
+        self.assertTrue(response.context['filter_form'].errors.get('from_date'))
+        self.assertContains(response, 'Enter a valid From Date.')
+
+        response_to = self.client.get(self.list_url, {'to_date': '2026-99-99'})
+        self.assertEqual(response_to.status_code, 200)
+        self.assertEqual(list(response_to.context['expenses']), [])
+        self.assertTrue(response_to.context['filter_form'].errors.get('to_date'))
+        self.assertContains(response_to, 'Enter a valid To Date.')
+
+    def test_from_date_greater_than_to_date_shows_validation_error(self):
+        response = self.client.get(self.list_url, {
+            'from_date': '2026-12-20',
+            'to_date': '2026-12-01',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context['expenses']), [])
+        self.assertContains(response, 'From Date cannot be later than To Date.')
+
+    def test_filters_preserved_across_pagination(self):
+        for idx in range(11):
+            Expense.objects.create(
+                user=self.alice,
+                title=f'Food batch {idx}',
+                amount=Decimal('50.00'),
+                category=self.food,
+                date=date(2026, 12, 5),
+            )
+        # Alice now has 13 Food items matching "food" (e1, e2 + 11 batch items)
+        page1 = self.client.get(self.list_url, {
+            'search': 'food',
+            'category': self.food.pk,
+        })
+        self.assertEqual(page1.status_code, 200)
+        self.assertEqual(len(page1.context['expenses']), 10)
+        self.assertContains(page1, f'?search=food&amp;category={self.food.pk}&amp;page=2')
+
+        page2 = self.client.get(self.list_url, {
+            'search': 'food',
+            'category': self.food.pk,
+            'page': 2,
+        })
+        self.assertEqual(page2.status_code, 200)
+        self.assertEqual(len(page2.context['expenses']), 3)
+        self.assertContains(page2, f'?search=food&amp;category={self.food.pk}&amp;page=1')
+
+
+class DashboardAnalyticsTests(TestCase):
+    def setUp(self):
+        self.password = 'LedgerOak-92!'
+        self.alice = User.objects.create_user(username='alice', password=self.password)
+        self.bob = User.objects.create_user(username='bob', password=self.password)
+        self.food = Category.objects.get(name='Food')
+        self.transport = Category.objects.get(name='Transport')
+        self.bills = Category.objects.get(name='Bills')
+        self.shopping = Category.objects.get(name='Shopping')
+        self.dashboard_url = reverse('dashboard')
+        self.client.login(username='alice', password=self.password)
+
+    def test_zero_spending_dashboard(self):
+        with patch('expenses.views.timezone.localdate', return_value=date(2026, 12, 4)):
+            response = self.client.get(self.dashboard_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['total_spent'], Decimal('0.00'))
+        self.assertEqual(response.context['expense_count'], 0)
+        self.assertEqual(response.context['category_breakdown'], [])
+        self.assertEqual(response.context['recent_expenses'], [])
+        self.assertContains(response, '₹0.00')
+        self.assertContains(response, 'No spending recorded this month')
+        self.assertNotContains(response, 'id="categoryDoughnutChart"')
+        self.assertNotContains(response, 'id="categoryBarChart"')
+        self.assertNotContains(response, 'id="category-chart-data"')
+
+    def test_monthly_total_count_category_aggregation_and_isolation(self):
+        # Current month: Dec 2026
+        Expense.objects.create(
+            user=self.alice,
+            title='Groceries 1',
+            amount=Decimal('1200.50'),
+            category=self.food,
+            date=date(2026, 12, 1),
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title='Groceries 2',
+            amount=Decimal('800.25'),
+            category=self.food,
+            date=date(2026, 12, 4),
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title='Rent & Power',
+            amount=Decimal('15000.00'),
+            category=self.bills,
+            date=date(2026, 12, 2),
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title='Cab Ride',
+            amount=Decimal('350.00'),
+            category=self.transport,
+            date=date(2026, 12, 31),
+        )
+        # Previous month expense (must be excluded from Dec summary)
+        Expense.objects.create(
+            user=self.alice,
+            title='November Shopping',
+            amount=Decimal('5000.00'),
+            category=self.shopping,
+            date=date(2026, 11, 30),
+        )
+        # Other user's Dec expense (must be excluded completely)
+        Expense.objects.create(
+            user=self.bob,
+            title='Bob Dec Expense',
+            amount=Decimal('9999.00'),
+            category=self.food,
+            date=date(2026, 12, 3),
+        )
+
+        with patch('expenses.views.timezone.localdate', return_value=date(2026, 12, 4)):
+            # Session + user + monthly aggregate + category breakdown + recent 5 = 5 queries
+            with self.assertNumQueries(5):
+                response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['total_spent'], Decimal('17350.75'))
+        self.assertEqual(response.context['expense_count'], 4)
+        self.assertContains(response, '₹17,350.75')
+        self.assertNotContains(response, 'Bob Dec Expense')
+
+        breakdown = response.context['category_breakdown']
+        self.assertEqual(
+            breakdown,
+            [
+                {'category__name': 'Bills', 'total': Decimal('15000.00')},
+                {'category__name': 'Food', 'total': Decimal('2000.75')},
+                {'category__name': 'Transport', 'total': Decimal('350.00')},
+            ],
+        )
+        # Categories without current-month expenses (Shopping, Entertainment, Other) are excluded
+        self.assertNotIn('Shopping', [item['category__name'] for item in breakdown])
+
+        # Verify json_script chart payload
+        html = response.content.decode('utf-8')
+        match = re.search(
+            r'<script id="category-chart-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        parsed_chart = json.loads(match.group(1))
+        self.assertEqual(parsed_chart['labels'], ['Bills', 'Food', 'Transport'])
+        self.assertEqual(parsed_chart['values'], [15000.0, 2000.75, 350.0])
+
+    def test_recent_expenses_latest_five_ordering(self):
+        created = []
+        for idx in range(7):
+            created.append(
+                Expense.objects.create(
+                    user=self.alice,
+                    title=f'Expense {idx}',
+                    amount=Decimal('100.00'),
+                    category=self.food,
+                    date=date(2026, 11, 25 + idx) if idx < 6 else date(2026, 12, 1),
+                )
+            )
+        Expense.objects.create(
+            user=self.bob,
+            title='Bob Recent',
+            amount=Decimal('200.00'),
+            category=self.food,
+            date=date(2026, 12, 4),
+        )
+
+        with patch('expenses.views.timezone.localdate', return_value=date(2026, 12, 4)):
+            response = self.client.get(self.dashboard_url)
+
+        recent = response.context['recent_expenses']
+        self.assertEqual(len(recent), 5)
+        self.assertEqual(
+            recent,
+            [created[6], created[5], created[4], created[3], created[2]],
+        )
+        self.assertNotContains(response, 'Bob Recent')
+
+    def test_january_and_december_month_boundaries(self):
+        Expense.objects.create(
+            user=self.alice,
+            title='Dec 31 Expense',
+            amount=Decimal('400.00'),
+            category=self.food,
+            date=date(2025, 12, 31),
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title='Jan 1 Expense',
+            amount=Decimal('250.00'),
+            category=self.food,
+            date=date(2026, 1, 1),
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title='Jan 31 Expense',
+            amount=Decimal('150.00'),
+            category=self.transport,
+            date=date(2026, 1, 31),
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title='Feb 1 Expense',
+            amount=Decimal('900.00'),
+            category=self.bills,
+            date=date(2026, 2, 1),
+        )
+
+        with patch('expenses.views.timezone.localdate', return_value=date(2026, 1, 15)):
+            jan_resp = self.client.get(self.dashboard_url)
+        self.assertEqual(jan_resp.context['total_spent'], Decimal('400.00'))
+        self.assertEqual(jan_resp.context['expense_count'], 2)
+
+        with patch('expenses.views.timezone.localdate', return_value=date(2025, 12, 15)):
+            dec_resp = self.client.get(self.dashboard_url)
+        self.assertEqual(dec_resp.context['total_spent'], Decimal('400.00'))
+        self.assertEqual(dec_resp.context['expense_count'], 1)
+
+
+class SecurityAndEdgeCaseTests(TestCase):
+    def setUp(self):
+        self.password = 'LedgerOak-92!'
+        self.alice = User.objects.create_user(username='alice', password=self.password)
+        self.food = Category.objects.get(name='Food')
+        self.list_url = reverse('expense_list')
+        self.create_url = reverse('expense_create')
+        self.dashboard_url = reverse('dashboard')
+        self.client.login(username='alice', password=self.password)
+
+    def test_title_and_note_max_length_enforced(self):
+        today = timezone.localdate().isoformat()
+        resp_title = self.client.post(self.create_url, {
+            'title': 'A' * 201,
+            'amount': '50.00',
+            'category': self.food.pk,
+            'date': today,
+            'note': '',
+        })
+        self.assertEqual(resp_title.status_code, 200)
+        self.assertTrue(resp_title.context['form'].errors.get('title'))
+
+        resp_note = self.client.post(self.create_url, {
+            'title': 'Valid Title',
+            'amount': '50.00',
+            'category': self.food.pk,
+            'date': today,
+            'note': 'N' * 1001,
+        })
+        self.assertEqual(resp_note.status_code, 200)
+        self.assertTrue(resp_note.context['form'].errors.get('note'))
+        self.assertEqual(Expense.objects.count(), 0)
+
+    def test_amount_max_digits_and_non_finite_rejected(self):
+        today = timezone.localdate().isoformat()
+        for bad_amount in ('10000000000.00', 'NaN', 'Infinity', '-Infinity', '1e100'):
+            response = self.client.post(self.create_url, {
+                'title': 'Big Item',
+                'amount': bad_amount,
+                'category': self.food.pk,
+                'date': today,
+                'note': '',
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.context['form'].errors.get('amount'))
+        self.assertEqual(Expense.objects.count(), 0)
+
+    def test_invalid_edit_does_not_modify_existing_record(self):
+        expense = Expense.objects.create(
+            user=self.alice,
+            title='Original Title',
+            amount=Decimal('250.00'),
+            category=self.food,
+            date=date(2026, 12, 1),
+            note='Original Note',
+        )
+        edit_url = reverse('expense_edit', args=[expense.pk])
+        response = self.client.post(edit_url, {
+            'title': '   ',
+            'amount': '-50.00',
+            'category': self.food.pk,
+            'date': '2026-12-01',
+            'note': 'Attempted change',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['form'].errors)
+        expense.refresh_from_db()
+        self.assertEqual(expense.title, 'Original Title')
+        self.assertEqual(expense.amount, Decimal('250.00'))
+        self.assertEqual(expense.note, 'Original Note')
+
+    def test_search_special_characters_and_xss_escaping(self):
+        xss_title = '<script>alert("xss")</script>'
+        percent_title = '100% Cashback'
+        e_xss = Expense.objects.create(
+            user=self.alice,
+            title=xss_title,
+            amount=Decimal('100.00'),
+            category=self.food,
+            date=date(2026, 12, 2),
+        )
+        e_pct = Expense.objects.create(
+            user=self.alice,
+            title=percent_title,
+            amount=Decimal('200.00'),
+            category=self.food,
+            date=date(2026, 12, 3),
+        )
+
+        # Wildcard '%' must match literal '%' only, not all rows
+        pct_resp = self.client.get(self.list_url, {'search': '%'})
+        self.assertEqual(pct_resp.status_code, 200)
+        self.assertEqual(list(pct_resp.context['expenses']), [e_pct])
+
+        xss_resp = self.client.get(self.list_url, {'search': '<script>'})
+        self.assertEqual(xss_resp.status_code, 200)
+        self.assertEqual(list(xss_resp.context['expenses']), [e_xss])
+        self.assertNotContains(xss_resp, '<script>alert("xss")</script>')
+        self.assertContains(xss_resp, '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;')
+
+    def test_invalid_pagination_parameters_handled_safely(self):
+        Expense.objects.create(
+            user=self.alice,
+            title='Single Expense',
+            amount=Decimal('75.00'),
+            category=self.food,
+            date=date(2026, 12, 4),
+        )
+        for bad_page in ('abc', '-1', '9999', ''):
+            response = self.client.get(self.list_url, {'page': bad_page})
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, 'Single Expense')
+
+    def test_dashboard_json_script_escapes_html_characters(self):
+        xss_cat = Category.objects.create(name='Food & <script>', slug='food-xss')
+        Expense.objects.create(
+            user=self.alice,
+            title='Snack',
+            amount=Decimal('50.00'),
+            category=xss_cat,
+            date=date(2026, 12, 4),
+        )
+        with patch('expenses.views.timezone.localdate', return_value=date(2026, 12, 4)):
+            response = self.client.get(self.dashboard_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'Food & <script>')
+        self.assertContains(response, r'\u003Cscript\u003E')
+
+    def test_integrity_error_on_save_shows_safe_message(self):
+        today = timezone.localdate().isoformat()
+        with patch.object(Expense, 'save', side_effect=IntegrityError('INTERNAL_SQLITE_DETAIL')):
+            response = self.client.post(self.create_url, {
+                'title': 'Lunch',
+                'amount': '120.00',
+                'category': self.food.pk,
+                'date': today,
+                'note': '',
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Unable to save this expense.')
+        self.assertNotContains(response, 'INTERNAL_SQLITE_DETAIL')
+
+
+class EndToEndWorkflowTests(TestCase):
+    def setUp(self):
+        self.food = Category.objects.get(name='Food')
+        self.transport = Category.objects.get(name='Transport')
+        self.login_url = reverse('login')
+        self.logout_url = reverse('logout')
+        self.register_url = reverse('register')
+        self.dashboard_url = reverse('dashboard')
+        self.list_url = reverse('expense_list')
+        self.create_url = reverse('expense_create')
+
+    def test_full_user_journey_and_multi_user_isolation(self):
+        # 1. Register a new user
+        reg_resp = self.client.post(self.register_url, {
+            'username': 'priya',
+            'password1': 'RiverStone-84!',
+            'password2': 'RiverStone-84!',
+        })
+        self.assertRedirects(reg_resp, self.dashboard_url)
+
+        # Log out and 2. Log back in explicitly
+        self.assertRedirects(self.client.post(self.logout_url), self.login_url)
+        login_resp = self.client.post(self.login_url, {
+            'username': 'priya',
+            'password': 'RiverStone-84!',
+        })
+        self.assertRedirects(login_resp, self.dashboard_url)
+
+        # 3. Add expenses (including enough for pagination + different categories/dates)
+        today = timezone.localdate()
+        first_day = today.replace(day=1).isoformat()
+        today_iso = today.isoformat()
+
+        self.assertRedirects(
+            self.client.post(self.create_url, {
+                'title': 'Grocery Market',
+                'amount': '1250.00',
+                'category': self.food.pk,
+                'date': today_iso,
+                'note': 'Weekly vegetables',
+            }),
+            self.list_url,
+        )
+        self.assertRedirects(
+            self.client.post(self.create_url, {
+                'title': 'Office Metro',
+                'amount': '180.00',
+                'category': self.transport.pk,
+                'date': first_day,
+                'note': '',
+            }),
+            self.list_url,
+        )
+        for idx in range(10):
+            self.assertRedirects(
+                self.client.post(self.create_url, {
+                    'title': f'Food Snack {idx}',
+                    'amount': '50.00',
+                    'category': self.food.pk,
+                    'date': today_iso,
+                    'note': '',
+                }),
+                self.list_url,
+            )
+
+        # 4. View expense list
+        list_resp = self.client.get(self.list_url)
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertEqual(list_resp.context['page_obj'].paginator.count, 12)
+
+        # 5. Edit an expense
+        metro = Expense.objects.get(title='Office Metro')
+        edit_resp = self.client.post(reverse('expense_edit', args=[metro.pk]), {
+            'title': 'Office Cab',
+            'amount': '220.00',
+            'category': self.transport.pk,
+            'date': first_day,
+            'note': 'Rainy day cab',
+        })
+        self.assertRedirects(edit_resp, self.list_url)
+        metro.refresh_from_db()
+        self.assertEqual(metro.title, 'Office Cab')
+        self.assertEqual(metro.amount, Decimal('220.00'))
+
+        # 6. Delete an expense
+        snack0 = Expense.objects.get(title='Food Snack 0')
+        del_resp = self.client.post(reverse('expense_delete', args=[snack0.pk]))
+        self.assertRedirects(del_resp, self.list_url)
+        self.assertFalse(Expense.objects.filter(pk=snack0.pk).exists())
+
+        # 7-11. Filter by category, date range, partial title, combined, and paginate
+        # Remaining Food items = 10 ('Grocery Market' + 9 'Food Snack's) -> test 10 with filter
+        cat_resp = self.client.get(self.list_url, {'category': self.transport.pk})
+        self.assertEqual(list(cat_resp.context['expenses']), [metro])
+
+        # Add 2 more matching 'Food' items so combined filter spans 2 pages (11 items)
+        for idx in range(2):
+            self.client.post(self.create_url, {
+                'title': f'Food Extra {idx}',
+                'amount': '100.00',
+                'category': self.food.pk,
+                'date': today_iso,
+                'note': '',
+            })
+
+        with self.assertNumQueries(6):
+            filtered_p1 = self.client.get(self.list_url, {
+                'search': 'food',
+                'category': self.food.pk,
+                'from_date': first_day,
+                'to_date': today_iso,
+            })
+        self.assertEqual(filtered_p1.status_code, 200)
+        self.assertEqual(len(filtered_p1.context['expenses']), 10)
+        self.assertEqual(filtered_p1.context['page_obj'].paginator.count, 11)
+
+        filtered_p2 = self.client.get(self.list_url, {
+            'search': 'food',
+            'category': self.food.pk,
+            'from_date': first_day,
+            'to_date': today_iso,
+            'page': 2,
+        })
+        self.assertEqual(len(filtered_p2.context['expenses']), 1)
+
+        # 12 & 13. View monthly dashboard analytics and category charts
+        # Total = 1250 + 220 + (9 * 50) + (2 * 100) = 2120.00 across 13 expenses
+        dash_resp = self.client.get(self.dashboard_url)
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertEqual(dash_resp.context['total_spent'], Decimal('2120.00'))
+        self.assertEqual(dash_resp.context['expense_count'], 13)
+        self.assertEqual(
+            dash_resp.context['chart_data'],
+            {'labels': ['Food', 'Transport'], 'values': [1900.0, 220.0]},
+        )
+        self.assertContains(dash_resp, 'id="categoryDoughnutChart"')
+        self.assertContains(dash_resp, 'id="categoryBarChart"')
+
+        # 14. Log out
+        self.assertRedirects(self.client.post(self.logout_url), self.login_url)
+
+        # Verify strict isolation with a second user
+        self.client.post(self.register_url, {
+            'username': 'rohan',
+            'password1': 'CedarLake-73!',
+            'password2': 'CedarLake-73!',
+        })
+        rohan_dash = self.client.get(self.dashboard_url)
+        self.assertEqual(rohan_dash.context['total_spent'], Decimal('0.00'))
+        self.assertEqual(rohan_dash.context['expense_count'], 0)
+        rohan_list = self.client.get(self.list_url)
+        self.assertEqual(rohan_list.context['page_obj'].paginator.count, 0)
+        self.assertEqual(self.client.get(reverse('expense_edit', args=[metro.pk])).status_code, 404)
+        self.assertEqual(self.client.post(reverse('expense_delete', args=[metro.pk])).status_code, 404)

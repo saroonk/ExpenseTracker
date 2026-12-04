@@ -1,10 +1,148 @@
 {% extends "base.html" %}
+{% load currency_filters %}
 
-{% block title %}Dashboard{% endblock %}
+{% block title %}Dashboard — Expense Tracker{% endblock %}
 
 {% block content %}
-<section class="dashboard-placeholder">
-    <h1>Welcome, {{ user.username }}</h1>
-    <p>You are signed in. Expense tracking will appear here next.</p>
+<section class="dashboard-header d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+    <div>
+        <h2 class="dashboard-heading">Dashboard</h2>
+        <p class="dashboard-subheading">Welcome back, {{ user.username }}. Monthly overview for {{ current_month_label }}.</p>
+    </div>
+    <a href="{% url 'expense_create' %}" class="btn btn-primary btn-sm">
+        <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Add Expense
+    </a>
 </section>
+
+<section class="row g-3 mb-4" aria-label="Monthly summary">
+    <div class="col-12 col-sm-6">
+        <div class="stat-card">
+            <div class="stat-card-label">Total Spent This Month</div>
+            <div class="stat-card-value">{{ total_spent|inr }}</div>
+            <div class="stat-card-meta">{{ current_month_label }}</div>
+        </div>
+    </div>
+    <div class="col-12 col-sm-6">
+        <div class="stat-card">
+            <div class="stat-card-label">Expenses This Month</div>
+            <div class="stat-card-value">{{ expense_count }}</div>
+            <div class="stat-card-meta">Recorded in {{ current_month_label }}</div>
+        </div>
+    </div>
+</section>
+
+<section class="row g-3 mb-4" aria-label="Category analytics">
+    <div class="col-12 col-lg-5">
+        <div class="page-panel h-100">
+            <div class="page-panel-header">
+                <h3 class="page-panel-title h6 mb-0">Category Distribution</h3>
+                <p class="page-panel-subtitle small">Share of spending in {{ current_month_label }}</p>
+            </div>
+            <div class="page-panel-body">
+                {% if category_breakdown %}
+                    <div class="chart-container mb-3">
+                        <canvas id="categoryDoughnutChart" aria-label="Category spending doughnut chart" role="img"></canvas>
+                    </div>
+                    <ul class="breakdown-list" aria-label="Category spending breakdown">
+                        {% for item in category_breakdown %}
+                            <li class="breakdown-item">
+                                <span class="breakdown-name">{{ item.category__name }}</span>
+                                <span class="breakdown-amount">{{ item.total|inr }}</span>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% else %}
+                    <div class="chart-empty-state">
+                        <p class="mb-1 fw-medium">No spending recorded this month</p>
+                        <p class="text-muted small mb-0">Add an expense to see category distribution.</p>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-7">
+        <div class="page-panel h-100">
+            <div class="page-panel-header">
+                <h3 class="page-panel-title h6 mb-0">Spending by Category</h3>
+                <p class="page-panel-subtitle small">Highest to lowest in {{ current_month_label }}</p>
+            </div>
+            <div class="page-panel-body">
+                {% if category_breakdown %}
+                    <div class="chart-container chart-container-tall">
+                        <canvas id="categoryBarChart" aria-label="Category spending bar chart" role="img"></canvas>
+                    </div>
+                {% else %}
+                    <div class="chart-empty-state">
+                        <p class="mb-1 fw-medium">No category totals yet</p>
+                        <p class="text-muted small mb-0">Category spending totals for {{ current_month_label }} will appear here.</p>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="page-panel" aria-label="Recent expenses">
+    <div class="page-panel-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div>
+            <h3 class="page-panel-title h6 mb-0">Recent Expenses</h3>
+            <p class="page-panel-subtitle small">Latest 5 recorded expenses</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="{% url 'expense_list' %}" class="btn btn-outline-secondary btn-sm">View All Expenses</a>
+            <a href="{% url 'expense_create' %}" class="btn btn-primary btn-sm">
+                <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Add Expense
+            </a>
+        </div>
+    </div>
+
+    {% if recent_expenses %}
+        <div class="table-responsive">
+            <table class="table expense-table align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th scope="col">Title</th>
+                        <th scope="col">Category</th>
+                        <th scope="col">Date</th>
+                        <th scope="col" class="text-end">Amount</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for expense in recent_expenses %}
+                        <tr>
+                            <td class="fw-medium text-break">{{ expense.title }}</td>
+                            <td>
+                                <span class="category-badge">{{ expense.category.name }}</span>
+                            </td>
+                            <td class="text-nowrap text-muted">{{ expense.date|date:"d M Y" }}</td>
+                            <td class="text-end text-nowrap expense-amount">{{ expense.amount|inr }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">
+            <div class="empty-state-icon" aria-hidden="true">
+                <i class="fa-solid fa-receipt"></i>
+            </div>
+            <h4 class="empty-state-title">No expenses recorded yet</h4>
+            <p class="empty-state-copy">Record your first expense to track your monthly spending.</p>
+            <a href="{% url 'expense_create' %}" class="btn btn-primary btn-sm">
+                <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Add Expense
+            </a>
+        </div>
+    {% endif %}
+</section>
+
+{% if category_breakdown %}
+    {{ chart_data|json_script:"category-chart-data" }}
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{% if category_breakdown %}
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+{% endif %}
 {% endblock %}
