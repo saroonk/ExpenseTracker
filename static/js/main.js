@@ -3,6 +3,46 @@ document.addEventListener('DOMContentLoaded', () => {
         el.classList.add('small');
     });
 
+    initMobileSidebar();
+    initExpenseFormValidation();
+
+    document.querySelectorAll('form[data-prevent-double-submit="true"]').forEach((form) => {
+        form.addEventListener('submit', (event) => {
+            if (event.defaultPrevented) {
+                return;
+            }
+            if (form.dataset.submitted === 'true') {
+                event.preventDefault();
+                return;
+            }
+            form.dataset.submitted = 'true';
+            const submitBtn = form.querySelector('button[type="submit"]');
+            if (submitBtn) {
+                submitBtn.disabled = true;
+            }
+        });
+    });
+
+    window.addEventListener('pageshow', (event) => {
+        if (!event.persisted) {
+            return;
+        }
+        document.querySelectorAll('form[data-prevent-double-submit="true"]').forEach((form) => {
+            delete form.dataset.submitted;
+            const submitBtn = form.querySelector('button[type="submit"]');
+            if (submitBtn) {
+                submitBtn.disabled = false;
+            }
+        });
+    });
+
+    initDashboardCharts();
+    initDynamicExpenseFilters();
+    initPasswordToggles();
+    initAutoDismissAlerts();
+});
+
+function initMobileSidebar() {
     const sidebar = document.getElementById('appSidebar');
     const toggleBtn = document.getElementById('sidebarToggle');
     const closeBtn = document.getElementById('sidebarClose');
@@ -56,39 +96,209 @@ document.addEventListener('DOMContentLoaded', () => {
             setSidebarState(false);
         }
     });
+}
 
-    document.querySelectorAll('form[data-prevent-double-submit="true"]').forEach((form) => {
-        form.addEventListener('submit', (event) => {
-            if (form.dataset.submitted === 'true') {
-                event.preventDefault();
-                return;
-            }
-            form.dataset.submitted = 'true';
-            const submitBtn = form.querySelector('button[type="submit"]');
-            if (submitBtn) {
-                submitBtn.disabled = true;
-            }
-        });
+function initExpenseFormValidation() {
+    const form = document.getElementById('expenseForm');
+    if (!form) {
+        return;
+    }
+
+    const fields = {
+        title: document.getElementById('id_title'),
+        amount: document.getElementById('id_amount'),
+        date: document.getElementById('id_date'),
+        category: document.getElementById('id_category'),
+        note: document.getElementById('id_note'),
+    };
+
+    const touched = {};
+    Object.keys(fields).forEach((name) => {
+        const input = fields[name];
+        touched[name] = Boolean(input && input.classList.contains('is-invalid'));
     });
 
-    window.addEventListener('pageshow', (event) => {
-        if (!event.persisted) {
+    const validators = {
+        title: (input) => {
+            const trimmed = input.value.trim();
+            const maxLen = Number(input.getAttribute('maxlength')) || 200;
+            if (!trimmed) {
+                return 'Title cannot be empty or whitespace only.';
+            }
+            if (trimmed.length > maxLen) {
+                return `Title cannot exceed ${maxLen} characters.`;
+            }
+            return '';
+        },
+        amount: (input) => {
+            if (input.validity && input.validity.badInput) {
+                return 'Enter a valid positive amount.';
+            }
+            const raw = input.value.trim();
+            if (!raw) {
+                return 'Amount is required.';
+            }
+            if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(raw)) {
+                return 'Enter a valid numeric amount.';
+            }
+            if (raw.startsWith('-')) {
+                return 'Amount must be greater than zero.';
+            }
+            const unsigned = raw.replace(/^\+/, '');
+            const parts = unsigned.split('.');
+            const intPart = (parts[0] || '').replace(/^0+(?=\d)/, '');
+            const decPart = parts[1] || '';
+            if (decPart.length > 2) {
+                return 'Amount can have at most 2 decimal places.';
+            }
+            if (intPart.length > 10 || (intPart.length + decPart.length) > 12) {
+                return 'Amount cannot exceed 12 digits in total (up to 10 before the decimal).';
+            }
+            const numeric = Number(unsigned);
+            if (!Number.isFinite(numeric) || numeric <= 0) {
+                return 'Amount must be greater than zero.';
+            }
+            return '';
+        },
+        category: (select) => {
+            if (!select.value) {
+                return 'Please select a category.';
+            }
+            return '';
+        },
+        date: (input) => {
+            if (input.validity && input.validity.badInput) {
+                return 'Enter a valid date.';
+            }
+            const val = input.value.trim();
+            if (!val) {
+                return 'Date is required.';
+            }
+            const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(val);
+            if (!match) {
+                return 'Enter a valid date.';
+            }
+            const year = Number(match[1]);
+            const month = Number(match[2]);
+            const day = Number(match[3]);
+            const parsed = new Date(Date.UTC(year, month - 1, day));
+            if (
+                parsed.getUTCFullYear() !== year ||
+                parsed.getUTCMonth() + 1 !== month ||
+                parsed.getUTCDate() !== day
+            ) {
+                return 'Enter a valid calendar date.';
+            }
+            return '';
+        },
+        note: (input) => {
+            const maxLen = Number(input.getAttribute('maxlength')) || 1000;
+            if (input.value.trim().length > maxLen) {
+                return `Note cannot exceed ${maxLen} characters.`;
+            }
+            return '';
+        },
+    };
+
+    const renderFieldState = (name, errorMessage) => {
+        const input = fields[name];
+        if (!input) {
             return;
         }
-        document.querySelectorAll('form[data-prevent-double-submit="true"]').forEach((form) => {
-            delete form.dataset.submitted;
-            const submitBtn = form.querySelector('button[type="submit"]');
-            if (submitBtn) {
-                submitBtn.disabled = false;
+        const feedbackEl = form.querySelector(`[data-feedback-for="${name}"]`);
+        if (feedbackEl) {
+            feedbackEl.textContent = '';
+        }
+
+        if (errorMessage) {
+            input.classList.add('is-invalid');
+            input.classList.remove('is-valid');
+            input.setAttribute('aria-invalid', 'true');
+            if (feedbackEl) {
+                const wrapper = document.createElement('div');
+                wrapper.className = 'field-error-msg';
+                const icon = document.createElement('i');
+                icon.className = 'fa-solid fa-circle-exclamation';
+                icon.setAttribute('aria-hidden', 'true');
+                const text = document.createElement('span');
+                text.textContent = errorMessage;
+                wrapper.appendChild(icon);
+                wrapper.appendChild(text);
+                feedbackEl.appendChild(wrapper);
+            }
+        } else {
+            input.classList.remove('is-invalid');
+            input.removeAttribute('aria-invalid');
+            const isOptionalEmptyNote = name === 'note' && input.value.trim() === '';
+            if (touched[name] && !isOptionalEmptyNote) {
+                input.classList.add('is-valid');
+            } else {
+                input.classList.remove('is-valid');
+            }
+        }
+    };
+
+    const validateField = (name) => {
+        const input = fields[name];
+        const validator = validators[name];
+        if (!input || !validator) {
+            return true;
+        }
+        const errorMessage = validator(input);
+        renderFieldState(name, errorMessage);
+        return !errorMessage;
+    };
+
+    ['title', 'amount', 'note'].forEach((name) => {
+        const input = fields[name];
+        if (!input) {
+            return;
+        }
+        input.addEventListener('blur', () => {
+            touched[name] = true;
+            validateField(name);
+        });
+        input.addEventListener('input', () => {
+            const hasValueOrBadInput =
+                input.value.length > 0 || (input.validity && input.validity.badInput);
+            if (touched[name] || hasValueOrBadInput) {
+                if (hasValueOrBadInput) {
+                    touched[name] = true;
+                }
+                validateField(name);
             }
         });
     });
 
-    initDashboardCharts();
-    initDynamicExpenseFilters();
-    initPasswordToggles();
-    initAutoDismissAlerts();
-});
+    ['category', 'date'].forEach((name) => {
+        const input = fields[name];
+        if (!input) {
+            return;
+        }
+        const handleSelectOrDate = () => {
+            touched[name] = true;
+            validateField(name);
+        };
+        input.addEventListener('change', handleSelectOrDate);
+        input.addEventListener('blur', handleSelectOrDate);
+    });
+
+    form.addEventListener('submit', (event) => {
+        let firstInvalid = null;
+        Object.keys(fields).forEach((name) => {
+            touched[name] = true;
+            const isValid = validateField(name);
+            if (!isValid && !firstInvalid && fields[name]) {
+                firstInvalid = fields[name];
+            }
+        });
+
+        if (firstInvalid) {
+            event.preventDefault();
+            firstInvalid.focus();
+        }
+    });
+}
 
 function initDashboardCharts() {
     const dataEl = document.getElementById('category-chart-data');

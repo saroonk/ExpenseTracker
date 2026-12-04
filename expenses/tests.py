@@ -200,6 +200,39 @@ class LayoutAndNavigationTests(TestCase):
         self.assertContains(reg_resp, '/static/images/favicon.svg?v=2')
         self.assertContains(reg_resp, 'data-toggle-password=')
 
+    def test_expense_add_and_edit_forms_render_inline_validation_hooks(self):
+        self.client.login(username='alice', password=self.password)
+        add_resp = self.client.get(reverse('expense_create'))
+        self.assertEqual(add_resp.status_code, 200)
+        self.assertContains(add_resp, 'id="expenseForm"')
+        for field_name in ('title', 'amount', 'date', 'category', 'note'):
+            self.assertContains(add_resp, f'data-feedback-for="{field_name}"')
+        self.assertNotContains(add_resp, 'field-error-msg')
+
+        bad_resp = self.client.post(reverse('expense_create'), {
+            'title': '   ',
+            'amount': '-10',
+            'category': '',
+            'date': 'invalid',
+            'note': '',
+        })
+        self.assertEqual(bad_resp.status_code, 200)
+        self.assertContains(bad_resp, 'field-error-msg')
+
+        food = Category.objects.get(name='Food')
+        expense = Expense.objects.create(
+            user=User.objects.get(username='alice'),
+            title='Lunch',
+            amount=Decimal('100.00'),
+            category=food,
+            date=timezone.localdate(),
+        )
+        edit_resp = self.client.get(reverse('expense_edit', args=[expense.pk]))
+        self.assertEqual(edit_resp.status_code, 200)
+        self.assertContains(edit_resp, 'id="expenseForm"')
+        for field_name in ('title', 'amount', 'date', 'category', 'note'):
+            self.assertContains(edit_resp, f'data-feedback-for="{field_name}"')
+
 
 class ExpenseCRUDTests(TestCase):
     def setUp(self):
