@@ -1,8 +1,9 @@
+{% with active_url=request.resolver_match.url_name %}
 <header class="app-topbar">
     <div class="topbar-left">
         <button
             type="button"
-            class="btn-icon d-md-none"
+            class="btn-icon d-lg-none"
             id="sidebarToggle"
             aria-controls="appSidebar"
             aria-expanded="false"
@@ -10,13 +11,31 @@
         >
             <i class="fa-solid fa-bars" aria-hidden="true"></i>
         </button>
-        <h1 class="topbar-title">{{ page_title|default:"Expense Tracker" }}</h1>
+        <div class="topbar-heading">
+            <h1 class="topbar-title">{{ page_title|default:"Expense Tracker" }}</h1>
+            <p class="topbar-subtitle">
+                {% if active_url == 'dashboard' %}
+                    Hello, {{ user.username }}. Here is your {{ current_month_label }} spending overview.
+                {% elif active_url == 'expense_list' %}
+                    Search, filter, and manage your recorded expenses.
+                {% elif active_url == 'expense_create' %}
+                    Record a new personal expense entry.
+                {% elif active_url == 'expense_edit' %}
+                    Update an existing expense record.
+                {% elif active_url == 'expense_delete' %}
+                    Confirm removal of this expense record.
+                {% else %}
+                    Manage your personal expenses clearly.
+                {% endif %}
+            </p>
+        </div>
     </div>
 
     <div class="topbar-right">
-        <span class="topbar-user" aria-label="Signed in user">
-            <i class="fa-regular fa-user" aria-hidden="true"></i>
-            <span>{{ user.username }}</span>
-        </span>
+        <div class="topbar-user" aria-label="Signed in user">
+            <span class="user-avatar" aria-hidden="true">{{ user.username|slice:":1"|upper }}</span>
+            <span class="topbar-username">{{ user.username }}</span>
+        </div>
     </div>
 </header>
+{% endwith %}

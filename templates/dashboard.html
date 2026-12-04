@@ -4,39 +4,65 @@
 {% block title %}Dashboard — Expense Tracker{% endblock %}
 
 {% block content %}
-<section class="dashboard-header d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
-    <div>
-        <h2 class="dashboard-heading">Dashboard</h2>
-        <p class="dashboard-subheading">Welcome back, {{ user.username }}. Monthly overview for {{ current_month_label }}.</p>
-    </div>
-    <a href="{% url 'expense_create' %}" class="btn btn-primary btn-sm">
-        <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Add Expense
-    </a>
-</section>
-
-<section class="row g-3 mb-4" aria-label="Monthly summary">
-    <div class="col-12 col-sm-6">
-        <div class="stat-card">
-            <div class="stat-card-label">Total Spent This Month</div>
+<section class="row g-3 g-xl-4 mb-4" aria-label="Monthly summary">
+    <div class="col-12 col-md-4">
+        <div class="stat-card stat-card-featured">
+            <div class="stat-card-top">
+                <span class="stat-card-label">Total Spent This Month</span>
+                <span class="stat-icon-pill stat-icon-pill-light" aria-hidden="true">
+                    <i class="fa-solid fa-wallet"></i>
+                </span>
+            </div>
             <div class="stat-card-value">{{ total_spent|inr }}</div>
             <div class="stat-card-meta">{{ current_month_label }}</div>
         </div>
     </div>
-    <div class="col-12 col-sm-6">
+
+    <div class="col-12 col-sm-6 col-md-4">
         <div class="stat-card">
-            <div class="stat-card-label">Expenses This Month</div>
+            <div class="stat-card-top">
+                <span class="stat-card-label">Expenses This Month</span>
+                <span class="stat-icon-pill stat-icon-pill-sage" aria-hidden="true">
+                    <i class="fa-solid fa-receipt"></i>
+                </span>
+            </div>
             <div class="stat-card-value">{{ expense_count }}</div>
             <div class="stat-card-meta">Recorded in {{ current_month_label }}</div>
         </div>
     </div>
+
+    <div class="col-12 col-sm-6 col-md-4">
+        <div class="stat-card">
+            <div class="stat-card-top">
+                <span class="stat-card-label">Top Category</span>
+                <span class="stat-icon-pill stat-icon-pill-sand" aria-hidden="true">
+                    <i class="fa-solid fa-layer-group"></i>
+                </span>
+            </div>
+            <div class="stat-card-value stat-card-value-text">
+                {% if category_breakdown %}
+                    {{ category_breakdown.0.category__name }}
+                {% else %}
+                    &mdash;
+                {% endif %}
+            </div>
+            <div class="stat-card-meta">
+                {% if category_breakdown %}
+                    {{ category_breakdown.0.total|inr }} in {{ current_month_label }}
+                {% else %}
+                    No spending recorded yet
+                {% endif %}
+            </div>
+        </div>
+    </div>
 </section>
 
-<section class="row g-3 mb-4" aria-label="Category analytics">
+<section class="row g-3 g-xl-4 mb-4" aria-label="Category analytics">
     <div class="col-12 col-lg-5">
         <div class="page-panel h-100">
             <div class="page-panel-header">
-                <h3 class="page-panel-title h6 mb-0">Category Distribution</h3>
-                <p class="page-panel-subtitle small">Share of spending in {{ current_month_label }}</p>
+                <h2 class="page-panel-title">Category Distribution</h2>
+                <p class="page-panel-subtitle">Share of spending in {{ current_month_label }}</p>
             </div>
             <div class="page-panel-body">
                 {% if category_breakdown %}
@@ -53,8 +79,11 @@
                     </ul>
                 {% else %}
                     <div class="chart-empty-state">
-                        <p class="mb-1 fw-medium">No spending recorded this month</p>
-                        <p class="text-muted small mb-0">Add an expense to see category distribution.</p>
+                        <span class="empty-state-icon mb-2" aria-hidden="true">
+                            <i class="fa-solid fa-chart-pie"></i>
+                        </span>
+                        <p class="mb-1 fw-semibold">No spending recorded this month</p>
+                        <p class="text-muted small mb-0">Add an expense to view category distribution.</p>
                     </div>
                 {% endif %}
             </div>
@@ -64,8 +93,8 @@
     <div class="col-12 col-lg-7">
         <div class="page-panel h-100">
             <div class="page-panel-header">
-                <h3 class="page-panel-title h6 mb-0">Spending by Category</h3>
-                <p class="page-panel-subtitle small">Highest to lowest in {{ current_month_label }}</p>
+                <h2 class="page-panel-title">Spending by Category</h2>
+                <p class="page-panel-subtitle">Highest to lowest in {{ current_month_label }}</p>
             </div>
             <div class="page-panel-body">
                 {% if category_breakdown %}
@@ -74,7 +103,10 @@
                     </div>
                 {% else %}
                     <div class="chart-empty-state">
-                        <p class="mb-1 fw-medium">No category totals yet</p>
+                        <span class="empty-state-icon mb-2" aria-hidden="true">
+                            <i class="fa-solid fa-chart-column"></i>
+                        </span>
+                        <p class="mb-1 fw-semibold">No category totals yet</p>
                         <p class="text-muted small mb-0">Category spending totals for {{ current_month_label }} will appear here.</p>
                     </div>
                 {% endif %}
@@ -86,8 +118,8 @@
 <section class="page-panel" aria-label="Recent expenses">
     <div class="page-panel-header d-flex flex-wrap align-items-center justify-content-between gap-2">
         <div>
-            <h3 class="page-panel-title h6 mb-0">Recent Expenses</h3>
-            <p class="page-panel-subtitle small">Latest 5 recorded expenses</p>
+            <h2 class="page-panel-title">Recent Expenses</h2>
+            <p class="page-panel-subtitle">Latest 5 recorded expenses</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
             <a href="{% url 'expense_list' %}" class="btn btn-outline-secondary btn-sm">View All Expenses</a>
@@ -98,7 +130,7 @@
     </div>
 
     {% if recent_expenses %}
-        <div class="table-responsive">
+        <div class="table-responsive d-none d-md-block">
             <table class="table expense-table align-middle mb-0">
                 <thead>
                     <tr>
@@ -106,6 +138,7 @@
                         <th scope="col">Category</th>
                         <th scope="col">Date</th>
                         <th scope="col" class="text-end">Amount</th>
+                        <th scope="col" class="text-end">Action</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -117,17 +150,48 @@
                             </td>
                             <td class="text-nowrap text-muted">{{ expense.date|date:"d M Y" }}</td>
                             <td class="text-end text-nowrap expense-amount">{{ expense.amount|inr }}</td>
+                            <td class="text-end text-nowrap">
+                                <a
+                                    href="{% url 'expense_edit' expense.pk %}"
+                                    class="btn btn-outline-secondary btn-sm"
+                                    aria-label="Edit {{ expense.title }}"
+                                >
+                                    <i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>
+                                </a>
+                            </td>
                         </tr>
                     {% endfor %}
                 </tbody>
             </table>
+        </div>
+
+        <div class="mobile-expense-list d-md-none">
+            {% for expense in recent_expenses %}
+                <div class="mobile-expense-item">
+                    <div class="mobile-expense-top">
+                        <span class="mobile-expense-title">{{ expense.title }}</span>
+                        <span class="expense-amount">{{ expense.amount|inr }}</span>
+                    </div>
+                    <div class="mobile-expense-meta">
+                        <span class="category-badge">{{ expense.category.name }}</span>
+                        <span class="text-muted small">{{ expense.date|date:"d M Y" }}</span>
+                        <a
+                            href="{% url 'expense_edit' expense.pk %}"
+                            class="btn btn-outline-secondary btn-sm ms-auto"
+                            aria-label="Edit {{ expense.title }}"
+                        >
+                            <i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>
+                        </a>
+                    </div>
+                </div>
+            {% endfor %}
         </div>
     {% else %}
         <div class="empty-state">
             <div class="empty-state-icon" aria-hidden="true">
                 <i class="fa-solid fa-receipt"></i>
             </div>
-            <h4 class="empty-state-title">No expenses recorded yet</h4>
+            <h3 class="empty-state-title">No expenses recorded yet</h3>
             <p class="empty-state-copy">Record your first expense to track your monthly spending.</p>
             <a href="{% url 'expense_create' %}" class="btn btn-primary btn-sm">
                 <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Add Expense

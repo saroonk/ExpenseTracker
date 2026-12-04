@@ -1,0 +1,178 @@
+{% load currency_filters %}
+<div
+    class="expense-results-inner"
+    data-subtitle="{% if filter_form.errors %}Adjust your filters to view matching expenses{% elif page_obj.paginator.count %}{{ page_obj.paginator.count }} {% if has_active_filters %}matching {% endif %}expense{{ page_obj.paginator.count|pluralize }}{% elif has_active_filters %}No matching expenses{% else %}Your recorded expenses{% endif %}"
+>
+    {% if filter_form.errors or active_filters %}
+        <div class="expense-results-meta">
+            {% if filter_form.errors %}
+                <div class="alert app-alert alert-danger py-2 px-3 mb-0 small" role="alert">
+                    <span class="app-alert-icon" aria-hidden="true">
+                        <i class="fa-solid fa-circle-exclamation"></i>
+                    </span>
+                    <div class="app-alert-text">
+                        {% for error in filter_form.non_field_errors %}
+                            <div>{{ error }}</div>
+                        {% endfor %}
+                        {% for field in filter_form %}
+                            {% for error in field.errors %}
+                                <div>{{ error }}</div>
+                            {% endfor %}
+                        {% endfor %}
+                    </div>
+                </div>
+            {% endif %}
+
+            {% if active_filters %}
+                <div class="active-filters{% if filter_form.errors %} mt-2{% endif %}" aria-label="Active filters">
+                    <span class="active-filters-heading">Active:</span>
+                    {% for item in active_filters %}
+                        <span class="active-filter-chip">{{ item.label }}: {{ item.value }}</span>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        </div>
+    {% endif %}
+
+    {% if expenses %}
+        <div class="table-responsive d-none d-md-block">
+            <table class="table expense-table align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th scope="col">Title</th>
+                        <th scope="col">Category</th>
+                        <th scope="col">Date</th>
+                        <th scope="col">Note</th>
+                        <th scope="col" class="text-end">Amount</th>
+                        <th scope="col" class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for expense in expenses %}
+                        <tr>
+                            <td class="fw-medium text-break">{{ expense.title }}</td>
+                            <td>
+                                <span class="category-badge">{{ expense.category.name }}</span>
+                            </td>
+                            <td class="text-nowrap text-muted">{{ expense.date|date:"d M Y" }}</td>
+                            <td class="text-muted small">
+                                {% if expense.note %}
+                                    {{ expense.note|truncatechars:60 }}
+                                {% else %}
+                                    &mdash;
+                                {% endif %}
+                            </td>
+                            <td class="text-end text-nowrap expense-amount">{{ expense.amount|inr }}</td>
+                            <td class="text-end text-nowrap">
+                                <div class="d-inline-flex gap-1">
+                                    <a
+                                        href="{% url 'expense_edit' expense.pk %}"
+                                        class="btn btn-outline-secondary btn-sm"
+                                        aria-label="Edit {{ expense.title }}"
+                                    >
+                                        <i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>
+                                        <span class="d-none d-xl-inline ms-1">Edit</span>
+                                    </a>
+                                    <a
+                                        href="{% url 'expense_delete' expense.pk %}"
+                                        class="btn btn-outline-danger btn-sm"
+                                        aria-label="Delete {{ expense.title }}"
+                                    >
+                                        <i class="fa-regular fa-trash-can" aria-hidden="true"></i>
+                                        <span class="d-none d-xl-inline ms-1">Delete</span>
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="mobile-expense-list d-md-none">
+            {% for expense in expenses %}
+                <article class="mobile-expense-item">
+                    <div class="mobile-expense-top">
+                        <h3 class="mobile-expense-title">{{ expense.title }}</h3>
+                        <span class="expense-amount">{{ expense.amount|inr }}</span>
+                    </div>
+                    <div class="mobile-expense-meta">
+                        <span class="category-badge">{{ expense.category.name }}</span>
+                        <span class="text-muted small">{{ expense.date|date:"d M Y" }}</span>
+                    </div>
+                    {% if expense.note %}
+                        <p class="mobile-expense-note">{{ expense.note|truncatechars:90 }}</p>
+                    {% endif %}
+                    <div class="mobile-expense-actions">
+                        <a
+                            href="{% url 'expense_edit' expense.pk %}"
+                            class="btn btn-outline-secondary btn-sm flex-grow-1"
+                            aria-label="Edit {{ expense.title }}"
+                        >
+                            <i class="fa-regular fa-pen-to-square me-1" aria-hidden="true"></i>Edit
+                        </a>
+                        <a
+                            href="{% url 'expense_delete' expense.pk %}"
+                            class="btn btn-outline-danger btn-sm flex-grow-1"
+                            aria-label="Delete {{ expense.title }}"
+                        >
+                            <i class="fa-regular fa-trash-can me-1" aria-hidden="true"></i>Delete
+                        </a>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+
+        {% if page_obj.has_other_pages %}
+            <div class="page-panel-footer d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <span class="text-muted small">
+                    Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+                </span>
+                <nav aria-label="Expense pagination">
+                    <ul class="pagination pagination-sm mb-0">
+                        <li class="page-item{% if not page_obj.has_previous %} disabled{% endif %}">
+                            {% if page_obj.has_previous %}
+                                <a class="page-link" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">Previous</a>
+                            {% else %}
+                                <span class="page-link">Previous</span>
+                            {% endif %}
+                        </li>
+                        {% for num in page_obj.paginator.page_range %}
+                            <li class="page-item{% if page_obj.number == num %} active{% endif %}"{% if page_obj.number == num %} aria-current="page"{% endif %}>
+                                <a class="page-link" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ num }}">{{ num }}</a>
+                            </li>
+                        {% endfor %}
+                        <li class="page-item{% if not page_obj.has_next %} disabled{% endif %}">
+                            {% if page_obj.has_next %}
+                                <a class="page-link" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page_obj.next_page_number }}">Next</a>
+                            {% else %}
+                                <span class="page-link">Next</span>
+                            {% endif %}
+                        </li>
+                    </ul>
+                </nav>
+            </div>
+        {% endif %}
+    {% else %}
+        <div class="empty-state">
+            <div class="empty-state-icon" aria-hidden="true">
+                <i class="fa-solid {% if filter_form.errors or has_active_filters %}fa-magnifying-glass{% else %}fa-receipt{% endif %}"></i>
+            </div>
+            {% if filter_form.errors %}
+                <h3 class="empty-state-title">Invalid filter criteria</h3>
+                <p class="empty-state-copy">Review the filter errors above or reset the filters.</p>
+                <a href="{% url 'expense_list' %}" class="btn btn-outline-secondary btn-sm js-clear-filters">Clear Filters</a>
+            {% elif has_active_filters %}
+                <h3 class="empty-state-title">No matching expenses found</h3>
+                <p class="empty-state-copy">Try adjusting your search or filter criteria.</p>
+                <a href="{% url 'expense_list' %}" class="btn btn-outline-secondary btn-sm js-clear-filters">Clear Filters</a>
+            {% else %}
+                <h3 class="empty-state-title">No expenses recorded yet</h3>
+                <p class="empty-state-copy">Add your first expense to start keeping track of your spending.</p>
+                <a href="{% url 'expense_create' %}" class="btn btn-primary btn-sm">
+                    <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Add Expense
+                </a>
+            {% endif %}
+        </div>
+    {% endif %}
+</div>

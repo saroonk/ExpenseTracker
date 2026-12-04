@@ -1,12 +1,14 @@
 {% extends "base.html" %}
 
-{% block title %}Log in{% endblock %}
+{% block title %}Log in — Expense Tracker{% endblock %}
 
 {% block content %}
 <div class="auth-wrap">
     <section class="auth-panel">
-        <h1>Log in</h1>
-        <p class="auth-lead">Use your username and password to continue.</p>
+        <div class="auth-panel-head">
+            <h1>Welcome back</h1>
+            <p class="auth-lead">Sign in to view your spending and manage expenses.</p>
+        </div>
 
         <form method="post" novalidate>
             {% csrf_token %}
@@ -14,11 +16,25 @@
                 <input type="hidden" name="next" value="{{ next }}">
             {% endif %}
 
+            {% if rate_limit_error %}
+                <div class="alert app-alert alert-danger mb-3" role="alert">
+                    <span class="app-alert-icon" aria-hidden="true">
+                        <i class="fa-solid fa-circle-exclamation"></i>
+                    </span>
+                    <span class="app-alert-text">{{ rate_limit_error }}</span>
+                </div>
+            {% endif %}
+
             {% if form.non_field_errors %}
-                <div class="alert alert-danger" role="alert">
-                    {% for error in form.non_field_errors %}
-                        <div>{{ error }}</div>
-                    {% endfor %}
+                <div class="alert app-alert alert-danger mb-3" role="alert">
+                    <span class="app-alert-icon" aria-hidden="true">
+                        <i class="fa-solid fa-circle-exclamation"></i>
+                    </span>
+                    <div class="app-alert-text">
+                        {% for error in form.non_field_errors %}
+                            <div>{{ error }}</div>
+                        {% endfor %}
+                    </div>
                 </div>
             {% endif %}
 
@@ -32,7 +48,18 @@
 
             <div class="mb-4">
                 <label class="form-label" for="{{ form.password.id_for_label }}">Password</label>
-                {{ form.password }}
+                <div class="password-field">
+                    {{ form.password }}
+                    <button
+                        type="button"
+                        class="password-toggle-btn"
+                        data-toggle-password="{{ form.password.id_for_label }}"
+                        aria-label="Show password"
+                        aria-pressed="false"
+                    >
+                        <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                    </button>
+                </div>
                 {% for error in form.password.errors %}
                     <div class="invalid-feedback d-block">{{ error }}</div>
                 {% endfor %}
@@ -41,7 +68,7 @@
             <button type="submit" class="btn btn-primary w-100">Log in</button>
         </form>
 
-        <p class="auth-footer">No account yet? <a href="{% url 'register' %}">Create one</a></p>
+        <p class="auth-footer">Don't have an account? <a href="{% url 'register' %}">Create one</a></p>
     </section>
 </div>
 {% endblock %}

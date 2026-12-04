@@ -4,6 +4,7 @@ from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db import IntegrityError
 from django.db.models import Count, Sum
@@ -12,9 +13,29 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.vary import vary_on_headers
 
 from .forms import ExpenseFilterForm, ExpenseForm, LoginForm, RegisterForm
 from .models import Expense
+
+LOGIN_RATE_LIMIT = 10
+LOGIN_RATE_WINDOW_SECONDS = 60
+
+
+def _get_client_ip(request):
+    return request.META.get('REMOTE_ADDR') or 'unknown'
+
+
+def _is_login_rate_limited(request):
+    cache_key = f'login_rate_limit:{_get_client_ip(request)}'
+    if cache.add(cache_key, 1, timeout=LOGIN_RATE_WINDOW_SECONDS):
+        return False
+    try:
+        request_count = cache.incr(cache_key)
+    except ValueError:
+        cache.set(cache_key, 1, timeout=LOGIN_RATE_WINDOW_SECONDS)
+        return False
+    return request_count > LOGIN_RATE_LIMIT
 
 
 def _safe_next_url(request, candidate):
@@ -50,6 +71,24 @@ def login_view(request):
     next_url = request.POST.get('next') or request.GET.get('next') or ''
 
     if request.method == 'POST':
+        if _is_login_rate_limited(request):
+            form = LoginForm(request)
+            response = render(
+                request,
+                'registration/login.html',
+                {
+                    'form': form,
+                    'next': next_url,
+                    'rate_limit_error': (
+                        'Too many login requests were made. '
+                        'Please try again after a minute.'
+                    ),
+                },
+                status=429,
+            )
+            response['Retry-After'] = str(LOGIN_RATE_WINDOW_SECONDS)
+            return response
+
         form = LoginForm(request, data=request.POST)
         if form.is_valid():
             user = authenticate(
@@ -128,6 +167,7 @@ def dashboard(request):
 
 
 @login_required
+@vary_on_headers('X-Requested-With')
 def expense_list(request):
     filter_form = ExpenseFilterForm(request.GET)
     active_filters = []
@@ -165,9 +205,15 @@ def expense_list(request):
     query_params.pop('page', None)
     filter_query = query_params.urlencode()
 
+    template_name = (
+        'expenses/partials/expense_results.html'
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        else 'expenses/expense_list.html'
+    )
+
     return render(
         request,
-        'expenses/expense_list.html',
+        template_name,
         {
             'page_title': 'Expenses',
             'page_obj': page_obj,

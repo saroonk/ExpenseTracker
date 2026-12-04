@@ -2,14 +2,12 @@
 <aside class="app-sidebar" id="appSidebar" aria-label="Primary sidebar">
     <div class="sidebar-header">
         <a href="{% url 'dashboard' %}" class="sidebar-brand">
-            <span class="sidebar-brand-icon" aria-hidden="true">
-                <i class="fa-solid fa-wallet"></i>
-            </span>
+            <span class="brand-badge" aria-hidden="true">ET</span>
             <span class="sidebar-brand-text">Expense Tracker</span>
         </a>
         <button
             type="button"
-            class="btn-icon d-md-none"
+            class="btn-icon d-lg-none"
             id="sidebarClose"
             aria-label="Close navigation menu"
         >
@@ -25,7 +23,9 @@
                     class="sidebar-link{% if active_url == 'dashboard' %} is-active{% endif %}"
                     {% if active_url == 'dashboard' %}aria-current="page"{% endif %}
                 >
-                    <i class="fa-solid fa-gauge" aria-hidden="true"></i>
+                    <span class="sidebar-link-icon" aria-hidden="true">
+                        <i class="fa-solid fa-table-cells-large"></i>
+                    </span>
                     <span>Dashboard</span>
                 </a>
             </li>
@@ -35,7 +35,9 @@
                     class="sidebar-link{% if active_url == 'expense_list' or active_url == 'expense_create' or active_url == 'expense_edit' or active_url == 'expense_delete' %} is-active{% endif %}"
                     {% if active_url == 'expense_list' %}aria-current="page"{% endif %}
                 >
-                    <i class="fa-solid fa-receipt" aria-hidden="true"></i>
+                    <span class="sidebar-link-icon" aria-hidden="true">
+                        <i class="fa-solid fa-receipt"></i>
+                    </span>
                     <span>Expenses</span>
                 </a>
             </li>
@@ -43,10 +45,16 @@
     </nav>
 
     <div class="sidebar-footer">
+        <div class="sidebar-account d-lg-none">
+            <span class="user-avatar" aria-hidden="true">{{ user.username|slice:":1"|upper }}</span>
+            <span class="sidebar-account-name">{{ user.username }}</span>
+        </div>
         <form method="post" action="{% url 'logout' %}">
             {% csrf_token %}
             <button type="submit" class="sidebar-link sidebar-logout">
-                <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+                <span class="sidebar-link-icon" aria-hidden="true">
+                    <i class="fa-solid fa-right-from-bracket"></i>
+                </span>
                 <span>Log out</span>
             </button>
         </form>

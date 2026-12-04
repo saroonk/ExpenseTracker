@@ -1,21 +1,28 @@
 {% extends "base.html" %}
 
-{% block title %}Create account{% endblock %}
+{% block title %}Create account — Expense Tracker{% endblock %}
 
 {% block content %}
 <div class="auth-wrap">
     <section class="auth-panel">
-        <h1>Create account</h1>
-        <p class="auth-lead">Choose a username and a password you can remember.</p>
+        <div class="auth-panel-head">
+            <h1>Create your account</h1>
+            <p class="auth-lead">Start tracking your personal expenses in minutes.</p>
+        </div>
 
         <form method="post" novalidate>
             {% csrf_token %}
 
             {% if form.non_field_errors %}
-                <div class="alert alert-danger" role="alert">
-                    {% for error in form.non_field_errors %}
-                        <div>{{ error }}</div>
-                    {% endfor %}
+                <div class="alert app-alert alert-danger mb-3" role="alert">
+                    <span class="app-alert-icon" aria-hidden="true">
+                        <i class="fa-solid fa-circle-exclamation"></i>
+                    </span>
+                    <div class="app-alert-text">
+                        {% for error in form.non_field_errors %}
+                            <div>{{ error }}</div>
+                        {% endfor %}
+                    </div>
                 </div>
             {% endif %}
 
@@ -29,9 +36,20 @@
 
             <div class="mb-3">
                 <label class="form-label" for="{{ form.password1.id_for_label }}">Password</label>
-                {{ form.password1 }}
+                <div class="password-field">
+                    {{ form.password1 }}
+                    <button
+                        type="button"
+                        class="password-toggle-btn"
+                        data-toggle-password="{{ form.password1.id_for_label }}"
+                        aria-label="Show password"
+                        aria-pressed="false"
+                    >
+                        <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                    </button>
+                </div>
                 {% if form.password1.help_text %}
-                    <div class="form-text">{{ form.password1.help_text|safe }}</div>
+                    <div class="form-text auth-help">{{ form.password1.help_text|safe }}</div>
                 {% endif %}
                 {% for error in form.password1.errors %}
                     <div class="invalid-feedback d-block">{{ error }}</div>
@@ -40,7 +58,18 @@
 
             <div class="mb-4">
                 <label class="form-label" for="{{ form.password2.id_for_label }}">Confirm password</label>
-                {{ form.password2 }}
+                <div class="password-field">
+                    {{ form.password2 }}
+                    <button
+                        type="button"
+                        class="password-toggle-btn"
+                        data-toggle-password="{{ form.password2.id_for_label }}"
+                        aria-label="Show password"
+                        aria-pressed="false"
+                    >
+                        <i class="fa-regular fa-eye" aria-hidden="true"></i>
+                    </button>
+                </div>
                 {% for error in form.password2.errors %}
                     <div class="invalid-feedback d-block">{{ error }}</div>
                 {% endfor %}

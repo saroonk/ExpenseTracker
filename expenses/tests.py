@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles import finders
+from django.core.cache import cache
 from django.db import IntegrityError
 from django.test import TestCase
 from django.urls import reverse
@@ -19,6 +20,7 @@ User = get_user_model()
 
 class AuthenticationTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.password = 'LedgerOak-92!'
         self.user = User.objects.create_user(
             username='alice',
@@ -183,6 +185,20 @@ class LayoutAndNavigationTests(TestCase):
     def test_static_files_are_discoverable(self):
         self.assertIsNotNone(finders.find('css/style.css'))
         self.assertIsNotNone(finders.find('js/main.js'))
+        favicon_path = finders.find('images/favicon.svg')
+        self.assertIsNotNone(favicon_path)
+        with open(favicon_path, encoding='utf-8') as f:
+            svg_content = f.read()
+        self.assertIn('<svg', svg_content)
+        self.assertIn('>ET<', svg_content)
+
+    def test_favicon_and_auth_password_toggle_rendered(self):
+        login_resp = self.client.get(self.login_url)
+        self.assertContains(login_resp, '/static/images/favicon.svg?v=2')
+        self.assertContains(login_resp, 'data-toggle-password=')
+        reg_resp = self.client.get(self.register_url)
+        self.assertContains(reg_resp, '/static/images/favicon.svg?v=2')
+        self.assertContains(reg_resp, 'data-toggle-password=')
 
 
 class ExpenseCRUDTests(TestCase):
@@ -261,12 +277,12 @@ class ExpenseCRUDTests(TestCase):
         self.assertNotContains(response, 'Bob Secret Expense')
         self.assertEqual(list(response.context['expenses']), [third, second, first])
 
-        # Verify pagination at 10 items per page
-        for idx in range(9):
+        # Verify pagination at 15 items per page
+        for idx in range(14):
             self._create_expense(self.alice, title=f'Extra {idx}', date=yesterday)
         page1 = self.client.get(self.list_url)
         page2 = self.client.get(f'{self.list_url}?page=2')
-        self.assertEqual(len(page1.context['expenses']), 10)
+        self.assertEqual(len(page1.context['expenses']), 15)
         self.assertEqual(len(page2.context['expenses']), 2)
         self.assertContains(page1, 'Page 1 of 2')
 
@@ -532,7 +548,7 @@ class ExpenseSearchAndFilterTests(TestCase):
         self.assertContains(response, 'From Date cannot be later than To Date.')
 
     def test_filters_preserved_across_pagination(self):
-        for idx in range(11):
+        for idx in range(16):
             Expense.objects.create(
                 user=self.alice,
                 title=f'Food batch {idx}',
@@ -540,13 +556,13 @@ class ExpenseSearchAndFilterTests(TestCase):
                 category=self.food,
                 date=date(2026, 12, 5),
             )
-        # Alice now has 13 Food items matching "food" (e1, e2 + 11 batch items)
+        # Alice now has 18 Food items matching "food" (e1, e2 + 16 batch items)
         page1 = self.client.get(self.list_url, {
             'search': 'food',
             'category': self.food.pk,
         })
         self.assertEqual(page1.status_code, 200)
-        self.assertEqual(len(page1.context['expenses']), 10)
+        self.assertEqual(len(page1.context['expenses']), 15)
         self.assertContains(page1, f'?search=food&amp;category={self.food.pk}&amp;page=2')
 
         page2 = self.client.get(self.list_url, {
@@ -884,6 +900,7 @@ class SecurityAndEdgeCaseTests(TestCase):
 
 class EndToEndWorkflowTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.food = Category.objects.get(name='Food')
         self.transport = Category.objects.get(name='Transport')
         self.login_url = reverse('login')
@@ -935,7 +952,7 @@ class EndToEndWorkflowTests(TestCase):
             }),
             self.list_url,
         )
-        for idx in range(10):
+        for idx in range(15):
             self.assertRedirects(
                 self.client.post(self.create_url, {
                     'title': f'Food Snack {idx}',
@@ -950,7 +967,7 @@ class EndToEndWorkflowTests(TestCase):
         # 4. View expense list
         list_resp = self.client.get(self.list_url)
         self.assertEqual(list_resp.status_code, 200)
-        self.assertEqual(list_resp.context['page_obj'].paginator.count, 12)
+        self.assertEqual(list_resp.context['page_obj'].paginator.count, 17)
 
         # 5. Edit an expense
         metro = Expense.objects.get(title='Office Metro')
@@ -973,11 +990,10 @@ class EndToEndWorkflowTests(TestCase):
         self.assertFalse(Expense.objects.filter(pk=snack0.pk).exists())
 
         # 7-11. Filter by category, date range, partial title, combined, and paginate
-        # Remaining Food items = 10 ('Grocery Market' + 9 'Food Snack's) -> test 10 with filter
         cat_resp = self.client.get(self.list_url, {'category': self.transport.pk})
         self.assertEqual(list(cat_resp.context['expenses']), [metro])
 
-        # Add 2 more matching 'Food' items so combined filter spans 2 pages (11 items)
+        # Add 2 more matching 'Food' items so combined filter spans 2 pages (16 items)
         for idx in range(2):
             self.client.post(self.create_url, {
                 'title': f'Food Extra {idx}',
@@ -995,8 +1011,8 @@ class EndToEndWorkflowTests(TestCase):
                 'to_date': today_iso,
             })
         self.assertEqual(filtered_p1.status_code, 200)
-        self.assertEqual(len(filtered_p1.context['expenses']), 10)
-        self.assertEqual(filtered_p1.context['page_obj'].paginator.count, 11)
+        self.assertEqual(len(filtered_p1.context['expenses']), 15)
+        self.assertEqual(filtered_p1.context['page_obj'].paginator.count, 16)
 
         filtered_p2 = self.client.get(self.list_url, {
             'search': 'food',
@@ -1008,14 +1024,14 @@ class EndToEndWorkflowTests(TestCase):
         self.assertEqual(len(filtered_p2.context['expenses']), 1)
 
         # 12 & 13. View monthly dashboard analytics and category charts
-        # Total = 1250 + 220 + (9 * 50) + (2 * 100) = 2120.00 across 13 expenses
+        # Total = 1250 + 220 + (14 * 50) + (2 * 100) = 2370.00 across 18 expenses
         dash_resp = self.client.get(self.dashboard_url)
         self.assertEqual(dash_resp.status_code, 200)
-        self.assertEqual(dash_resp.context['total_spent'], Decimal('2120.00'))
-        self.assertEqual(dash_resp.context['expense_count'], 13)
+        self.assertEqual(dash_resp.context['total_spent'], Decimal('2370.00'))
+        self.assertEqual(dash_resp.context['expense_count'], 18)
         self.assertEqual(
             dash_resp.context['chart_data'],
-            {'labels': ['Food', 'Transport'], 'values': [1900.0, 220.0]},
+            {'labels': ['Food', 'Transport'], 'values': [2150.0, 220.0]},
         )
         self.assertContains(dash_resp, 'id="categoryDoughnutChart"')
         self.assertContains(dash_resp, 'id="categoryBarChart"')
@@ -1036,3 +1052,206 @@ class EndToEndWorkflowTests(TestCase):
         self.assertEqual(rohan_list.context['page_obj'].paginator.count, 0)
         self.assertEqual(self.client.get(reverse('expense_edit', args=[metro.pk])).status_code, 404)
         self.assertEqual(self.client.post(reverse('expense_delete', args=[metro.pk])).status_code, 404)
+
+
+class LoginRateLimitTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.password = 'LedgerOak-92!'
+        self.user = User.objects.create_user(username='alice', password=self.password)
+        self.login_url = reverse('login')
+        self.dashboard_url = reverse('dashboard')
+
+    def test_first_ten_requests_allowed_eleventh_returns_429(self):
+        for attempt in range(10):
+            response = self.client.post(
+                self.login_url,
+                {'username': 'alice', 'password': 'wrong-password'},
+                REMOTE_ADDR='192.0.2.10',
+            )
+            self.assertEqual(response.status_code, 200, msg=f'Attempt {attempt + 1} failed')
+
+        blocked = self.client.post(
+            self.login_url,
+            {'username': 'alice', 'password': self.password},
+            REMOTE_ADDR='192.0.2.10',
+        )
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(blocked['Retry-After'], '60')
+        self.assertContains(
+            blocked,
+            'Too many login requests were made. Please try again after a minute.',
+            status_code=429,
+        )
+
+    def test_rate_limit_is_isolated_by_client_ip(self):
+        for _ in range(10):
+            self.client.post(
+                self.login_url,
+                {'username': 'alice', 'password': 'wrong'},
+                REMOTE_ADDR='192.0.2.11',
+            )
+        blocked = self.client.post(
+            self.login_url,
+            {'username': 'alice', 'password': self.password},
+            REMOTE_ADDR='192.0.2.11',
+        )
+        self.assertEqual(blocked.status_code, 429)
+
+        other_ip = self.client.post(
+            self.login_url,
+            {'username': 'alice', 'password': self.password},
+            REMOTE_ADDR='192.0.2.12',
+        )
+        self.assertRedirects(other_ip, self.dashboard_url)
+
+    def test_requests_allowed_again_after_window_expires(self):
+        ip = '192.0.2.13'
+        for _ in range(10):
+            self.client.post(
+                self.login_url,
+                {'username': 'alice', 'password': 'wrong'},
+                REMOTE_ADDR=ip,
+            )
+        blocked = self.client.post(
+            self.login_url,
+            {'username': 'alice', 'password': self.password},
+            REMOTE_ADDR=ip,
+        )
+        self.assertEqual(blocked.status_code, 429)
+
+        # Simulate expiration of the 1-minute cache key window
+        cache.delete(f'login_rate_limit:{ip}')
+        allowed_again = self.client.post(
+            self.login_url,
+            {'username': 'alice', 'password': self.password},
+            REMOTE_ADDR=ip,
+        )
+        self.assertRedirects(allowed_again, self.dashboard_url)
+
+    def test_authenticated_users_are_not_restricted_by_rate_limit(self):
+        ip = '192.0.2.14'
+        for _ in range(11):
+            self.client.post(
+                self.login_url,
+                {'username': 'alice', 'password': 'wrong'},
+                REMOTE_ADDR=ip,
+            )
+
+        self.client.login(username='alice', password=self.password)
+        resp = self.client.post(self.login_url, {}, REMOTE_ADDR=ip)
+        self.assertRedirects(resp, self.dashboard_url)
+
+
+class DynamicExpenseFilterTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.password = 'LedgerOak-92!'
+        self.alice = User.objects.create_user(username='alice', password=self.password)
+        self.bob = User.objects.create_user(username='bob', password=self.password)
+        self.food = Category.objects.get(name='Food')
+        self.transport = Category.objects.get(name='Transport')
+        self.list_url = reverse('expense_list')
+
+        self.e_food = Expense.objects.create(
+            user=self.alice,
+            title='Food Market',
+            amount=Decimal('500.00'),
+            category=self.food,
+            date=date(2026, 12, 3),
+        )
+        self.e_bus = Expense.objects.create(
+            user=self.alice,
+            title='City Bus',
+            amount=Decimal('60.00'),
+            category=self.transport,
+            date=date(2026, 12, 4),
+        )
+        Expense.objects.create(
+            user=self.bob,
+            title='Bob Food',
+            amount=Decimal('900.00'),
+            category=self.food,
+            date=date(2026, 12, 3),
+        )
+        self.client.login(username='alice', password=self.password)
+
+    def test_expense_list_has_no_apply_button_and_renders_dynamic_hooks(self):
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'Apply Filters')
+        self.assertContains(response, 'id="expenseFilterForm"')
+        self.assertContains(response, 'id="expenseResults"')
+        self.assertContains(response, 'id="clearFiltersBtn"')
+        self.assertContains(response, 'id="expenseFilterLoading"')
+
+    def test_ajax_request_returns_partial_only_with_combined_filters_and_vary(self):
+        response = self.client.get(
+            self.list_url,
+            {
+                'search': 'food',
+                'category': self.food.pk,
+                'from_date': '2026-12-01',
+                'to_date': '2026-12-04',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('X-Requested-With', response['Vary'])
+        self.assertTemplateUsed(response, 'expenses/partials/expense_results.html')
+        self.assertTemplateNotUsed(response, 'base.html')
+        self.assertContains(response, 'Food Market')
+        self.assertNotContains(response, 'City Bus')
+        self.assertNotContains(response, 'Bob Food')
+        self.assertContains(response, '1 matching expense')
+
+    def test_ajax_invalid_filters_and_empty_results(self):
+        bad_range = self.client.get(
+            self.list_url,
+            {'from_date': '2026-12-10', 'to_date': '2026-12-01'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(bad_range.status_code, 200)
+        self.assertContains(bad_range, 'From Date cannot be later than To Date.')
+        self.assertContains(bad_range, 'Invalid filter criteria')
+
+        bad_cat = self.client.get(
+            self.list_url,
+            {'category': '999999'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(bad_cat.status_code, 200)
+        self.assertContains(bad_cat, 'Selected category does not exist.')
+
+        no_match = self.client.get(
+            self.list_url,
+            {'search': 'nonexistent-xyz'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(no_match.status_code, 200)
+        self.assertContains(no_match, 'No matching expenses found')
+
+    def test_ajax_pagination_preserves_active_filters(self):
+        for idx in range(16):
+            Expense.objects.create(
+                user=self.alice,
+                title=f'Food Item {idx}',
+                amount=Decimal('25.00'),
+                category=self.food,
+                date=date(2026, 12, 2),
+            )
+        p1 = self.client.get(
+            self.list_url,
+            {'search': 'food', 'category': self.food.pk},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(len(p1.context['expenses']), 15)
+        self.assertContains(p1, f'?search=food&amp;category={self.food.pk}&amp;page=2')
+
+        p2 = self.client.get(
+            self.list_url,
+            {'search': 'food', 'category': self.food.pk, 'page': 2},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(len(p2.context['expenses']), 2)
+        self.assertContains(p2, f'?search=food&amp;category={self.food.pk}&amp;page=1')

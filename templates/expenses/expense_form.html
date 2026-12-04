@@ -3,6 +3,12 @@
 {% block title %}{{ page_title }} — Expense Tracker{% endblock %}
 
 {% block content %}
+<div class="mb-3">
+    <a href="{% url 'expense_list' %}" class="back-link">
+        <i class="fa-solid fa-arrow-left me-1" aria-hidden="true"></i>Back to expenses
+    </a>
+</div>
+
 <section class="page-panel form-panel">
     <div class="page-panel-header">
         <h2 class="page-panel-title">{{ page_title }}</h2>
@@ -20,10 +26,15 @@
             {% csrf_token %}
 
             {% if form.non_field_errors %}
-                <div class="alert alert-danger" role="alert">
-                    {% for error in form.non_field_errors %}
-                        <div>{{ error }}</div>
-                    {% endfor %}
+                <div class="alert app-alert alert-danger mb-3" role="alert">
+                    <span class="app-alert-icon" aria-hidden="true">
+                        <i class="fa-solid fa-circle-exclamation"></i>
+                    </span>
+                    <div class="app-alert-text">
+                        {% for error in form.non_field_errors %}
+                            <div>{{ error }}</div>
+                        {% endfor %}
+                    </div>
                 </div>
             {% endif %}
 

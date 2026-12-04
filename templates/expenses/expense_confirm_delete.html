@@ -4,10 +4,21 @@
 {% block title %}Delete Expense — Expense Tracker{% endblock %}
 
 {% block content %}
+<div class="mb-3">
+    <a href="{% url 'expense_list' %}" class="back-link">
+        <i class="fa-solid fa-arrow-left me-1" aria-hidden="true"></i>Back to expenses
+    </a>
+</div>
+
 <section class="page-panel form-panel form-panel-sm">
-    <div class="page-panel-header">
-        <h2 class="page-panel-title">Delete Expense</h2>
-        <p class="page-panel-subtitle">This action permanently removes the expense record.</p>
+    <div class="page-panel-header d-flex align-items-center gap-3">
+        <span class="stat-icon-pill stat-icon-pill-danger" aria-hidden="true">
+            <i class="fa-regular fa-trash-can"></i>
+        </span>
+        <div>
+            <h2 class="page-panel-title">Delete Expense</h2>
+            <p class="page-panel-subtitle">This action permanently removes the expense record.</p>
+        </div>
     </div>
 
     <div class="page-panel-body">
