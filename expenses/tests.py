@@ -1,5 +1,7 @@
-from datetime import date, timedelta
+import csv
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
+import io
 import json
 import re
 from unittest.mock import patch
@@ -14,6 +16,7 @@ from django.utils import timezone
 
 from .models import Category, Expense
 from .templatetags.currency_filters import inr
+from .views import _format_csv_date, _format_csv_datetime
 
 User = get_user_model()
 
@@ -1288,3 +1291,374 @@ class DynamicExpenseFilterTests(TestCase):
         )
         self.assertEqual(len(p2.context['expenses']), 2)
         self.assertContains(p2, f'?search=food&amp;category={self.food.pk}&amp;page=1')
+
+
+class ExpenseCSVExportTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.password = 'LedgerOak-92!'
+        self.alice = User.objects.create_user(username='alice', password=self.password)
+        self.bob = User.objects.create_user(username='bob', password=self.password)
+        self.food = Category.objects.get(name='Food')
+        self.transport = Category.objects.get(name='Transport')
+        self.login_url = reverse('login')
+        self.list_url = reverse('expense_list')
+        self.export_url = reverse('expense_export_csv')
+
+    def _parse_csv(self, response):
+        self.assertTrue(response.content.startswith(b'\xef\xbb\xbf'))
+        decoded = response.content.decode('utf-8-sig')
+        return list(csv.reader(io.StringIO(decoded)))
+
+    def test_unauthenticated_user_cannot_download_csv(self):
+        response = self.client.get(self.export_url)
+        self.assertRedirects(response, f'{self.login_url}?next={self.export_url}')
+
+    def test_authenticated_user_csv_headers_data_and_isolation(self):
+        e1 = Expense.objects.create(
+            user=self.alice,
+            title='Lunch - Office',
+            amount=Decimal('250.50'),
+            category=self.food,
+            date=date(2026, 12, 3),
+            note='Team lunch',
+        )
+        Expense.objects.create(
+            user=self.bob,
+            title='Bob Private Expense',
+            amount=Decimal('999.99'),
+            category=self.transport,
+            date=date(2026, 12, 3),
+            note='Secret',
+        )
+
+        self.client.login(username='alice', password=self.password)
+        with patch('expenses.views.timezone.localdate', return_value=date(2026, 12, 4)):
+            response = self.client.get(self.export_url, {'user': self.bob.pk})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'text/csv; charset=utf-8')
+        self.assertEqual(
+            response['Content-Disposition'],
+            'attachment; filename="expenses_2026-12-04.csv"',
+        )
+
+        rows = self._parse_csv(response)
+        self.assertEqual(
+            rows[0],
+            ['Expense Title', 'Category', 'Amount', 'Date', 'Note', 'Created At'],
+        )
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1][:5], ['Lunch - Office', 'Food', '250.50', '\t03-Dec-26', 'Team lunch'])
+        self.assertEqual(
+            rows[1][5],
+            timezone.localtime(e1.created_at).strftime('%d %b %Y, %I:%M %p'),
+        )
+        self.assertRegex(rows[1][5], r'^\d{2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} (AM|PM)$')
+
+    def test_csv_date_timezone_and_empty_date_handling(self):
+        # 05:00 UTC corresponds to 10:30 AM in Asia/Kolkata (+05:30)
+        utc_dt = datetime(2026, 12, 4, 5, 0, tzinfo=dt_timezone.utc)
+        expense = Expense.objects.create(
+            user=self.alice,
+            title='Morning Coffee',
+            amount=Decimal('90.00'),
+            category=self.food,
+            date=date(2026, 12, 4),
+        )
+        Expense.objects.filter(pk=expense.pk).update(created_at=utc_dt)
+
+        self.client.login(username='alice', password=self.password)
+        rows = self._parse_csv(self.client.get(self.export_url))
+        self.assertEqual(rows[1][3], '\t04-Dec-26')
+        self.assertEqual(rows[1][5], '04 Dec 2026, 10:30 AM')
+
+        self.assertEqual(_format_csv_date(None), '')
+        self.assertEqual(_format_csv_datetime(None), '')
+
+    def test_csv_respects_individual_and_combined_filters(self):
+        Expense.objects.create(
+            user=self.alice,
+            title='Food Market',
+            amount=Decimal('400.00'),
+            category=self.food,
+            date=date(2026, 12, 1),
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title='Monthly Food Box',
+            amount=Decimal('1200.00'),
+            category=self.food,
+            date=date(2026, 12, 10),
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title='Food Snack Late',
+            amount=Decimal('150.00'),
+            category=self.food,
+            date=date(2026, 12, 20),
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title='Metro Ticket',
+            amount=Decimal('60.00'),
+            category=self.transport,
+            date=date(2026, 12, 10),
+        )
+
+        self.client.login(username='alice', password=self.password)
+
+        # Title search
+        search_rows = self._parse_csv(self.client.get(self.export_url, {'search': 'food'}))
+        self.assertEqual([r[0] for r in search_rows[1:]], ['Food Snack Late', 'Monthly Food Box', 'Food Market'])
+
+        # Category filter
+        cat_rows = self._parse_csv(self.client.get(self.export_url, {'category': self.transport.pk}))
+        self.assertEqual([r[0] for r in cat_rows[1:]], ['Metro Ticket'])
+
+        # Date range filter (both on 2026-12-10; ordered newest-created first)
+        date_rows = self._parse_csv(
+            self.client.get(self.export_url, {'from_date': '2026-12-05', 'to_date': '2026-12-15'})
+        )
+        self.assertEqual([r[0] for r in date_rows[1:]], ['Metro Ticket', 'Monthly Food Box'])
+
+        # Combined filters
+        combined_rows = self._parse_csv(
+            self.client.get(self.export_url, {
+                'search': 'food',
+                'category': self.food.pk,
+                'from_date': '2026-12-05',
+                'to_date': '2026-12-15',
+            })
+        )
+        self.assertEqual([r[0] for r in combined_rows[1:]], ['Monthly Food Box'])
+
+    def test_csv_exports_all_matching_records_across_pagination_pages(self):
+        for idx in range(18):
+            Expense.objects.create(
+                user=self.alice,
+                title=f'Food Batch {idx}',
+                amount=Decimal('50.00'),
+                category=self.food,
+                date=date(2026, 12, 4),
+            )
+        self.client.login(username='alice', password=self.password)
+        response = self.client.get(self.export_url, {'search': 'food', 'page': 2})
+        rows = self._parse_csv(response)
+        self.assertEqual(len(rows), 19)  # 1 header + all 18 rows
+
+        # Download CSV link on page 2 preserves filter without page param
+        list_resp = self.client.get(self.list_url, {'search': 'food', 'page': 2})
+        self.assertContains(list_resp, f'href="{self.export_url}?search=food"')
+
+    def test_empty_results_produce_valid_csv_with_headers(self):
+        self.client.login(username='alice', password=self.password)
+        rows = self._parse_csv(self.client.get(self.export_url))
+        self.assertEqual(
+            rows,
+            [['Expense Title', 'Category', 'Amount', 'Date', 'Note', 'Created At']],
+        )
+
+    def test_csv_formula_injection_protection(self):
+        Expense.objects.create(
+            user=self.alice,
+            title='=SUM(A1:A2)',
+            amount=Decimal('10.00'),
+            category=self.food,
+            date=date(2026, 12, 4),
+            note='+cmd|calc',
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title='-100+200',
+            amount=Decimal('20.00'),
+            category=self.food,
+            date=date(2026, 12, 3),
+            note='@SUM(1,1)',
+        )
+        Expense.objects.create(
+            user=self.alice,
+            title=' =1+1',
+            amount=Decimal('30.00'),
+            category=self.food,
+            date=date(2026, 12, 2),
+            note='Normal note - dash inside',
+        )
+
+        self.client.login(username='alice', password=self.password)
+        rows = self._parse_csv(self.client.get(self.export_url))
+        self.assertEqual(rows[1][0], "'=SUM(A1:A2)")
+        self.assertEqual(rows[1][4], "'+cmd|calc")
+        self.assertEqual(rows[2][0], "'-100+200")
+        self.assertEqual(rows[2][4], "'@SUM(1,1)")
+        self.assertEqual(rows[3][0], "' =1+1")
+        self.assertEqual(rows[3][4], 'Normal note - dash inside')
+
+
+class CategoryManagementTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.password = 'LedgerOak-92!'
+        self.alice = User.objects.create_user(username='alice', password=self.password)
+        self.bob = User.objects.create_user(username='bob', password=self.password)
+        self.food = Category.objects.get(name='Food')
+        self.login_url = reverse('login')
+        self.list_url = reverse('category_list')
+        self.create_url = reverse('category_create')
+
+    def test_unauthenticated_users_cannot_access_category_management(self):
+        urls = [
+            self.list_url,
+            self.create_url,
+            reverse('category_edit', args=[self.food.pk]),
+            reverse('category_delete', args=[self.food.pk]),
+        ]
+        for url in urls:
+            response = self.client.get(url)
+            self.assertRedirects(response, f'{self.login_url}?next={url}')
+
+    def test_category_list_loads_with_counts_and_no_n_plus_one(self):
+        Expense.objects.create(
+            user=self.alice,
+            title='Lunch',
+            amount=Decimal('120.00'),
+            category=self.food,
+            date=date(2026, 12, 4),
+        )
+        self.client.login(username='alice', password=self.password)
+        # Session + user + annotated category list = 3 queries
+        with self.assertNumQueries(3):
+            response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'expenses/category_list.html')
+        self.assertContains(response, 'Categories')
+        self.assertContains(response, 'Food')
+        self.assertContains(response, 'aria-current="page"')
+
+    def test_create_category_trims_whitespace_and_generates_unique_slug(self):
+        self.client.login(username='alice', password=self.password)
+        resp = self.client.post(self.create_url, {'name': '  Health & Care  '})
+        self.assertRedirects(resp, self.list_url)
+        created = Category.objects.get(name='Health & Care')
+        self.assertEqual(created.slug, 'health-care')
+
+        # Collision handling for identical slugified name
+        resp2 = self.client.post(self.create_url, {'name': 'Health - Care'})
+        self.assertRedirects(resp2, self.list_url)
+        collided = Category.objects.get(name='Health - Care')
+        self.assertEqual(collided.slug, 'health-care-2')
+
+        # Long name (>50 chars) stays within SlugField max_length=50
+        long_name = 'International Business Travel And Accommodation Expenses'
+        resp3 = self.client.post(self.create_url, {'name': long_name})
+        self.assertRedirects(resp3, self.list_url)
+        long_cat = Category.objects.get(name=long_name)
+        self.assertLessEqual(len(long_cat.slug), 50)
+
+    def test_create_category_rejects_empty_whitespace_and_duplicates(self):
+        self.client.login(username='alice', password=self.password)
+        for bad_name in ('', '   ', '\t\n', 'Food', 'food', '  FOOD  '):
+            resp = self.client.post(self.create_url, {'name': bad_name})
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(resp.context['form'].errors.get('name'))
+        self.assertEqual(Category.objects.filter(name__iexact='food').count(), 1)
+
+    def test_edit_category_updates_slug_and_preserves_expenses_everywhere(self):
+        expense = Expense.objects.create(
+            user=self.alice,
+            title='Dinner',
+            amount=Decimal('350.00'),
+            category=self.food,
+            date=date(2026, 12, 4),
+        )
+        self.client.login(username='alice', password=self.password)
+        edit_url = reverse('category_edit', args=[self.food.pk])
+
+        # Duplicate check during edit
+        dup_resp = self.client.post(edit_url, {'name': 'Transport'})
+        self.assertEqual(dup_resp.status_code, 200)
+        self.assertTrue(dup_resp.context['form'].errors.get('name'))
+
+        # Rename Food -> Dining Out
+        ok_resp = self.client.post(edit_url, {'name': 'Dining Out'})
+        self.assertRedirects(ok_resp, self.list_url)
+
+        self.food.refresh_from_db()
+        expense.refresh_from_db()
+        self.assertEqual(self.food.name, 'Dining Out')
+        self.assertEqual(self.food.slug, 'dining-out')
+        self.assertEqual(expense.category_id, self.food.pk)
+
+        # Updated name appears in expense list, dashboard, and CSV export
+        list_resp = self.client.get(reverse('expense_list'))
+        self.assertContains(list_resp, 'Dining Out')
+        with patch('expenses.views.timezone.localdate', return_value=date(2026, 12, 4)):
+            dash_resp = self.client.get(reverse('dashboard'))
+        self.assertContains(dash_resp, 'Dining Out')
+        csv_resp = self.client.get(reverse('expense_export_csv'))
+        self.assertContains(csv_resp, 'Dining Out')
+
+    def test_delete_category_allowed_when_unused_and_rejects_get(self):
+        temp_cat = Category.objects.create(name='Temporary', slug='temporary')
+        self.client.login(username='alice', password=self.password)
+        delete_url = reverse('category_delete', args=[temp_cat.pk])
+
+        get_resp = self.client.get(delete_url)
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertTemplateUsed(get_resp, 'expenses/category_confirm_delete.html')
+        self.assertTrue(Category.objects.filter(pk=temp_cat.pk).exists())
+
+        post_resp = self.client.post(delete_url)
+        self.assertRedirects(post_resp, self.list_url)
+        self.assertFalse(Category.objects.filter(pk=temp_cat.pk).exists())
+
+    def test_delete_category_prevented_when_expenses_exist(self):
+        Expense.objects.create(
+            user=self.bob,
+            title='Bus Fare',
+            amount=Decimal('45.00'),
+            category=self.food,
+            date=date(2026, 12, 4),
+        )
+        self.client.login(username='alice', password=self.password)
+        delete_url = reverse('category_delete', args=[self.food.pk])
+
+        get_resp = self.client.get(delete_url)
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertContains(get_resp, 'cannot be deleted')
+        self.assertNotContains(get_resp, 'Delete category</button>')
+
+        post_resp = self.client.post(delete_url, follow=True)
+        self.assertRedirects(post_resp, self.list_url)
+        self.assertContains(post_resp, 'Cannot delete')
+        self.assertTrue(Category.objects.filter(pk=self.food.pk).exists())
+        self.assertEqual(Expense.objects.filter(category=self.food).count(), 1)
+
+    def test_newly_created_category_appears_in_expense_forms_and_filters(self):
+        self.client.login(username='alice', password=self.password)
+        self.client.post(self.create_url, {'name': 'Fitness'})
+        fitness = Category.objects.get(name='Fitness')
+
+        add_resp = self.client.get(reverse('expense_create'))
+        self.assertContains(add_resp, 'Fitness')
+
+        expense = Expense.objects.create(
+            user=self.alice,
+            title='Gym Membership',
+            amount=Decimal('1200.00'),
+            category=fitness,
+            date=date(2026, 12, 4),
+        )
+        edit_resp = self.client.get(reverse('expense_edit', args=[expense.pk]))
+        self.assertContains(edit_resp, 'Fitness')
+
+        filter_resp = self.client.get(reverse('expense_list'), {'category': fitness.pk})
+        self.assertContains(filter_resp, 'Fitness')
+        self.assertEqual(list(filter_resp.context['expenses']), [expense])
+
+    def test_category_list_empty_state(self):
+        Category.objects.all().delete()
+        self.client.login(username='alice', password=self.password)
+        resp = self.client.get(self.list_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'No categories yet')

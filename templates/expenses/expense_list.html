@@ -15,9 +15,19 @@
             Your recorded expenses
         {% endif %}
     </p>
-    <a href="{% url 'expense_create' %}" class="btn btn-primary btn-sm">
-        <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Add Expense
-    </a>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <a
+            href="{% url 'expense_export_csv' %}{% if filter_query %}?{{ filter_query }}{% endif %}"
+            id="exportCsvBtn"
+            class="btn btn-outline-secondary btn-sm"
+            data-base-href="{% url 'expense_export_csv' %}"
+        >
+            <i class="fa-solid fa-download me-1" aria-hidden="true"></i>Download CSV
+        </a>
+        <a href="{% url 'expense_create' %}" class="btn btn-primary btn-sm">
+            <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Add Expense
+        </a>
+    </div>
 </div>
 
 <section class="page-panel mb-3 mb-lg-4" aria-label="Filter expenses">

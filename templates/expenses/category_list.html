@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+
+{% block title %}Categories — Expense Tracker{% endblock %}
+
+{% block content %}
+<div class="page-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <p class="page-toolbar-summary mb-0">
+        {% with total=categories|length %}
+            {% if total %}
+                {{ total }} categor{{ total|pluralize:"y,ies" }}
+            {% else %}
+                No categories configured
+            {% endif %}
+        {% endwith %}
+    </p>
+    <a href="{% url 'category_create' %}" class="btn btn-primary btn-sm">
+        <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Add Category
+    </a>
+</div>
+
+<section class="page-panel" aria-label="Category list">
+    {% if categories %}
+        <div class="table-responsive d-none d-md-block">
+            <table class="table expense-table align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th scope="col">Name</th>
+                        <th scope="col">Slug</th>
+                        <th scope="col" class="text-end">Expenses</th>
+                        <th scope="col" class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for category in categories %}
+                        <tr>
+                            <td class="fw-medium">{{ category.name }}</td>
+                            <td class="text-muted small"><code>{{ category.slug }}</code></td>
+                            <td class="text-end">
+                                <span class="category-badge">{{ category.expense_count }}</span>
+                            </td>
+                            <td class="text-end text-nowrap">
+                                <div class="d-inline-flex gap-1">
+                                    <a
+                                        href="{% url 'category_edit' category.pk %}"
+                                        class="btn btn-outline-secondary btn-sm"
+                                        aria-label="Edit {{ category.name }}"
+                                    >
+                                        <i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>
+                                        <span class="d-none d-xl-inline ms-1">Edit</span>
+                                    </a>
+                                    <a
+                                        href="{% url 'category_delete' category.pk %}"
+                                        class="btn btn-outline-danger btn-sm"
+                                        aria-label="Delete {{ category.name }}"
+                                    >
+                                        <i class="fa-regular fa-trash-can" aria-hidden="true"></i>
+                                        <span class="d-none d-xl-inline ms-1">Delete</span>
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="mobile-expense-list d-md-none">
+            {% for category in categories %}
+                <article class="mobile-expense-item">
+                    <div class="mobile-expense-top">
+                        <h2 class="mobile-expense-title">{{ category.name }}</h2>
+                        <span class="category-badge">
+                            {{ category.expense_count }} expense{{ category.expense_count|pluralize }}
+                        </span>
+                    </div>
+                    <div class="mobile-expense-meta">
+                        <span class="text-muted small">Slug: <code>{{ category.slug }}</code></span>
+                    </div>
+                    <div class="mobile-expense-actions">
+                        <a
+                            href="{% url 'category_edit' category.pk %}"
+                            class="btn btn-outline-secondary btn-sm flex-grow-1"
+                            aria-label="Edit {{ category.name }}"
+                        >
+                            <i class="fa-regular fa-pen-to-square me-1" aria-hidden="true"></i>Edit
+                        </a>
+                        <a
+                            href="{% url 'category_delete' category.pk %}"
+                            class="btn btn-outline-danger btn-sm flex-grow-1"
+                            aria-label="Delete {{ category.name }}"
+                        >
+                            <i class="fa-regular fa-trash-can me-1" aria-hidden="true"></i>Delete
+                        </a>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="empty-state">
+            <div class="empty-state-icon" aria-hidden="true">
+                <i class="fa-solid fa-tags"></i>
+            </div>
+            <h2 class="empty-state-title">No categories yet</h2>
+            <p class="empty-state-copy">Create your first category to start organizing expenses.</p>
+            <a href="{% url 'category_create' %}" class="btn btn-primary btn-sm">
+                <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Add Category
+            </a>
+        </div>
+    {% endif %}
+</section>
+{% endblock %}

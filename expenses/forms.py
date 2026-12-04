@@ -4,6 +4,7 @@ from django import forms
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.core.validators import MaxLengthValidator
 from django.utils import timezone
+from django.utils.text import slugify
 
 from .models import Category, Expense
 
@@ -184,3 +185,56 @@ class ExpenseFilterForm(forms.Form):
         if from_date and to_date and from_date > to_date:
             raise forms.ValidationError('From Date cannot be later than To Date.')
         return cleaned_data
+
+
+class CategoryForm(forms.ModelForm):
+    """Form for creating and renaming expense categories."""
+
+    class Meta:
+        model = Category
+        fields = ['name']
+        widgets = {
+            'name': forms.TextInput(attrs={
+                'class': 'form-control',
+                'placeholder': 'e.g. Healthcare',
+                'maxlength': '100',
+            }),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _mark_invalid_fields(self)
+
+    def clean_name(self):
+        name = (self.cleaned_data.get('name') or '').strip()
+        if not name:
+            raise forms.ValidationError('Category name cannot be empty or whitespace only.')
+        duplicate_qs = Category.objects.filter(name__iexact=name)
+        if self.instance.pk:
+            duplicate_qs = duplicate_qs.exclude(pk=self.instance.pk)
+        if duplicate_qs.exists():
+            raise forms.ValidationError('A category with this name already exists.')
+        return name
+
+    def _build_unique_slug(self, name):
+        max_len = Category._meta.get_field('slug').max_length
+        base_slug = (slugify(name)[:max_len].strip('-')) or 'category'
+        candidate = base_slug
+        counter = 2
+
+        while True:
+            conflict_qs = Category.objects.filter(slug=candidate)
+            if self.instance.pk:
+                conflict_qs = conflict_qs.exclude(pk=self.instance.pk)
+            if not conflict_qs.exists():
+                return candidate
+            suffix = f'-{counter}'
+            candidate = f'{base_slug[:max_len - len(suffix)].rstrip("-")}{suffix}'
+            counter += 1
+
+    def save(self, commit=True):
+        category = super().save(commit=False)
+        category.slug = self._build_unique_slug(category.name)
+        if commit:
+            category.save()
+        return category

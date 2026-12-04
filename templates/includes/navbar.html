@@ -24,6 +24,14 @@
                     Update an existing expense record.
                 {% elif active_url == 'expense_delete' %}
                     Confirm removal of this expense record.
+                {% elif active_url == 'category_list' %}
+                    Organize and manage your expense categories.
+                {% elif active_url == 'category_create' %}
+                    Create a new expense category.
+                {% elif active_url == 'category_edit' %}
+                    Rename an existing expense category.
+                {% elif active_url == 'category_delete' %}
+                    Review and confirm category deletion.
                 {% else %}
                     Manage your personal expenses clearly.
                 {% endif %}

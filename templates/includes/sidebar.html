@@ -41,6 +41,18 @@
                     <span>Expenses</span>
                 </a>
             </li>
+            <li>
+                <a
+                    href="{% url 'category_list' %}"
+                    class="sidebar-link{% if active_url == 'category_list' or active_url == 'category_create' or active_url == 'category_edit' or active_url == 'category_delete' %} is-active{% endif %}"
+                    {% if active_url == 'category_list' %}aria-current="page"{% endif %}
+                >
+                    <span class="sidebar-link-icon" aria-hidden="true">
+                        <i class="fa-solid fa-tags"></i>
+                    </span>
+                    <span>Categories</span>
+                </a>
+            </li>
         </ul>
     </nav>
 

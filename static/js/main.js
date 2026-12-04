@@ -5,6 +5,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     initMobileSidebar();
     initExpenseFormValidation();
+    initCategoryFormValidation();
 
     document.querySelectorAll('form[data-prevent-double-submit="true"]').forEach((form) => {
         form.addEventListener('submit', (event) => {
@@ -96,6 +97,43 @@ function initMobileSidebar() {
             setSidebarState(false);
         }
     });
+}
+
+function _renderFieldFeedback(form, name, input, errorMessage, isTouched) {
+    if (!input) {
+        return;
+    }
+    const feedbackEl = form.querySelector(`[data-feedback-for="${name}"]`);
+    if (feedbackEl) {
+        feedbackEl.textContent = '';
+    }
+
+    if (errorMessage) {
+        input.classList.add('is-invalid');
+        input.classList.remove('is-valid');
+        input.setAttribute('aria-invalid', 'true');
+        if (feedbackEl) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'field-error-msg';
+            const icon = document.createElement('i');
+            icon.className = 'fa-solid fa-circle-exclamation';
+            icon.setAttribute('aria-hidden', 'true');
+            const text = document.createElement('span');
+            text.textContent = errorMessage;
+            wrapper.appendChild(icon);
+            wrapper.appendChild(text);
+            feedbackEl.appendChild(wrapper);
+        }
+    } else {
+        input.classList.remove('is-invalid');
+        input.removeAttribute('aria-invalid');
+        const isOptionalEmptyNote = name === 'note' && input.value.trim() === '';
+        if (isTouched && !isOptionalEmptyNote) {
+            input.classList.add('is-valid');
+        } else {
+            input.classList.remove('is-valid');
+        }
+    }
 }
 
 function initExpenseFormValidation() {
@@ -200,44 +238,6 @@ function initExpenseFormValidation() {
         },
     };
 
-    const renderFieldState = (name, errorMessage) => {
-        const input = fields[name];
-        if (!input) {
-            return;
-        }
-        const feedbackEl = form.querySelector(`[data-feedback-for="${name}"]`);
-        if (feedbackEl) {
-            feedbackEl.textContent = '';
-        }
-
-        if (errorMessage) {
-            input.classList.add('is-invalid');
-            input.classList.remove('is-valid');
-            input.setAttribute('aria-invalid', 'true');
-            if (feedbackEl) {
-                const wrapper = document.createElement('div');
-                wrapper.className = 'field-error-msg';
-                const icon = document.createElement('i');
-                icon.className = 'fa-solid fa-circle-exclamation';
-                icon.setAttribute('aria-hidden', 'true');
-                const text = document.createElement('span');
-                text.textContent = errorMessage;
-                wrapper.appendChild(icon);
-                wrapper.appendChild(text);
-                feedbackEl.appendChild(wrapper);
-            }
-        } else {
-            input.classList.remove('is-invalid');
-            input.removeAttribute('aria-invalid');
-            const isOptionalEmptyNote = name === 'note' && input.value.trim() === '';
-            if (touched[name] && !isOptionalEmptyNote) {
-                input.classList.add('is-valid');
-            } else {
-                input.classList.remove('is-valid');
-            }
-        }
-    };
-
     const validateField = (name) => {
         const input = fields[name];
         const validator = validators[name];
@@ -245,7 +245,7 @@ function initExpenseFormValidation() {
             return true;
         }
         const errorMessage = validator(input);
-        renderFieldState(name, errorMessage);
+        _renderFieldFeedback(form, name, input, errorMessage, touched[name]);
         return !errorMessage;
     };
 
@@ -296,6 +296,51 @@ function initExpenseFormValidation() {
         if (firstInvalid) {
             event.preventDefault();
             firstInvalid.focus();
+        }
+    });
+}
+
+function initCategoryFormValidation() {
+    const form = document.getElementById('categoryForm');
+    const nameInput = document.getElementById('id_name');
+    if (!form || !nameInput) {
+        return;
+    }
+
+    let touched = nameInput.classList.contains('is-invalid');
+    const maxLen = Number(nameInput.getAttribute('maxlength')) || 100;
+
+    const validateName = () => {
+        const trimmed = nameInput.value.trim();
+        let errorMessage = '';
+        if (!trimmed) {
+            errorMessage = 'Category name cannot be empty or whitespace only.';
+        } else if (trimmed.length > maxLen) {
+            errorMessage = `Category name cannot exceed ${maxLen} characters.`;
+        }
+        _renderFieldFeedback(form, 'name', nameInput, errorMessage, touched);
+        return !errorMessage;
+    };
+
+    nameInput.addEventListener('blur', () => {
+        touched = true;
+        validateName();
+    });
+
+    nameInput.addEventListener('input', () => {
+        if (touched || nameInput.value.length > 0) {
+            if (nameInput.value.length > 0) {
+                touched = true;
+            }
+            validateName();
+        }
+    });
+
+    form.addEventListener('submit', (event) => {
+        touched = true;
+        if (!validateName()) {
+            event.preventDefault();
+            nameInput.focus();
         }
     });
 }
@@ -446,6 +491,7 @@ function initDynamicExpenseFilters() {
     const subtitleEl = document.getElementById('expenseListSubtitle');
     const loadingEl = document.getElementById('expenseFilterLoading');
     const networkErrorEl = document.getElementById('expenseFilterNetworkError');
+    const exportCsvBtn = document.getElementById('exportCsvBtn');
 
     const endpoint =
         resultsContainer.dataset.endpoint ||
@@ -502,6 +548,17 @@ function initDynamicExpenseFilters() {
             window.history.pushState({ query: queryString }, '', targetUrl);
         } else if (historyMode === 'replace') {
             window.history.replaceState({ query: queryString }, '', targetUrl);
+        }
+
+        if (exportCsvBtn) {
+            const exportBase =
+                exportCsvBtn.dataset.baseHref ||
+                exportCsvBtn.getAttribute('href').split('?')[0];
+            const exportQuery = buildFilterQuery();
+            exportCsvBtn.setAttribute(
+                'href',
+                exportQuery ? `${exportBase}?${exportQuery}` : exportBase
+            );
         }
 
         if (networkErrorEl) {

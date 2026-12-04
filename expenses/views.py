@@ -1,4 +1,5 @@
 import calendar
+import csv
 from decimal import Decimal
 
 from django.contrib import messages
@@ -7,19 +8,78 @@ from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db import IntegrityError
-from django.db.models import Count, Sum
+from django.db.models import Count, ProtectedError, Sum
 from django.db.models.functions import Coalesce
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.vary import vary_on_headers
 
-from .forms import ExpenseFilterForm, ExpenseForm, LoginForm, RegisterForm
-from .models import Expense
+from .forms import (
+    CategoryForm,
+    ExpenseFilterForm,
+    ExpenseForm,
+    LoginForm,
+    RegisterForm,
+)
+from .models import Category, Expense
 
 LOGIN_RATE_LIMIT = 10
 LOGIN_RATE_WINDOW_SECONDS = 60
+CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
+
+
+def _sanitize_csv_cell(value):
+    text = '' if value is None else str(value)
+    if text and (text[0] in CSV_FORMULA_PREFIXES or text.lstrip(' ').startswith(CSV_FORMULA_PREFIXES)):
+        return f"'{text}"
+    return text
+
+
+def _format_csv_date(value):
+    return f"\t{value.strftime('%d-%b-%y')}" if value else ''
+
+
+def _format_csv_datetime(value):
+    if not value:
+        return ''
+    dt = timezone.localtime(value) if timezone.is_aware(value) else value
+    return dt.strftime('%d %b %Y, %I:%M %p')
+
+
+def _get_filtered_expenses(request):
+    filter_form = ExpenseFilterForm(request.GET)
+    active_filters = []
+
+    if filter_form.is_valid():
+        expenses_qs = (
+            Expense.objects.filter(user=request.user)
+            .select_related('category')
+            .order_by('-date', '-created_at')
+        )
+        search = filter_form.cleaned_data.get('search')
+        category = filter_form.cleaned_data.get('category')
+        from_date = filter_form.cleaned_data.get('from_date')
+        to_date = filter_form.cleaned_data.get('to_date')
+
+        if search:
+            expenses_qs = expenses_qs.filter(title__icontains=search)
+            active_filters.append({'label': 'Search', 'value': search})
+        if category is not None:
+            expenses_qs = expenses_qs.filter(category_id=category.pk)
+            active_filters.append({'label': 'Category', 'value': category.name})
+        if from_date is not None:
+            expenses_qs = expenses_qs.filter(date__gte=from_date)
+            active_filters.append({'label': 'From', 'value': from_date.strftime('%d %b %Y')})
+        if to_date is not None:
+            expenses_qs = expenses_qs.filter(date__lte=to_date)
+            active_filters.append({'label': 'To', 'value': to_date.strftime('%d %b %Y')})
+    else:
+        expenses_qs = Expense.objects.none()
+
+    return expenses_qs, filter_form, active_filters
 
 
 def _get_client_ip(request):
@@ -169,34 +229,7 @@ def dashboard(request):
 @login_required
 @vary_on_headers('X-Requested-With')
 def expense_list(request):
-    filter_form = ExpenseFilterForm(request.GET)
-    active_filters = []
-
-    if filter_form.is_valid():
-        expenses_qs = (
-            Expense.objects.filter(user=request.user)
-            .select_related('category')
-            .order_by('-date', '-created_at')
-        )
-        search = filter_form.cleaned_data.get('search')
-        category = filter_form.cleaned_data.get('category')
-        from_date = filter_form.cleaned_data.get('from_date')
-        to_date = filter_form.cleaned_data.get('to_date')
-
-        if search:
-            expenses_qs = expenses_qs.filter(title__icontains=search)
-            active_filters.append({'label': 'Search', 'value': search})
-        if category is not None:
-            expenses_qs = expenses_qs.filter(category_id=category.pk)
-            active_filters.append({'label': 'Category', 'value': category.name})
-        if from_date is not None:
-            expenses_qs = expenses_qs.filter(date__gte=from_date)
-            active_filters.append({'label': 'From', 'value': from_date.strftime('%d %b %Y')})
-        if to_date is not None:
-            expenses_qs = expenses_qs.filter(date__lte=to_date)
-            active_filters.append({'label': 'To', 'value': to_date.strftime('%d %b %Y')})
-    else:
-        expenses_qs = Expense.objects.none()
+    expenses_qs, filter_form, active_filters = _get_filtered_expenses(request)
 
     paginator = Paginator(expenses_qs, 15)
     page_obj = paginator.get_page(request.GET.get('page'))
@@ -224,6 +257,33 @@ def expense_list(request):
             'filter_query': filter_query,
         },
     )
+
+
+@login_required
+def expense_export_csv(request):
+    expenses_qs, _, _ = _get_filtered_expenses(request)
+    today_str = timezone.localdate().strftime('%Y-%m-%d')
+    filename = f'expenses_{today_str}.csv'
+
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response.write('\ufeff')
+
+    writer = csv.writer(response)
+    writer.writerow(['Expense Title', 'Category', 'Amount', 'Date', 'Note', 'Created At'])
+
+    for expense in expenses_qs.iterator(chunk_size=500):
+        writer.writerow([
+            _sanitize_csv_cell(expense.title),
+            _sanitize_csv_cell(expense.category.name),
+            f'{expense.amount:.2f}',
+            _format_csv_date(expense.date),
+            _sanitize_csv_cell(expense.note),
+            _format_csv_datetime(expense.created_at),
+        ])
+
+    return response
 
 
 def _handle_expense_form(request, expense=None):
@@ -290,5 +350,99 @@ def expense_delete(request, pk):
         {
             'expense': expense,
             'page_title': 'Delete Expense',
+        },
+    )
+
+
+@login_required
+def category_list(request):
+    categories = (
+        Category.objects.annotate(expense_count=Count('expenses'))
+        .order_by('name')
+    )
+    return render(
+        request,
+        'expenses/category_list.html',
+        {
+            'page_title': 'Categories',
+            'categories': categories,
+        },
+    )
+
+
+def _handle_category_form(request, category=None):
+    is_edit = category is not None
+    if request.method == 'POST':
+        form = CategoryForm(request.POST, instance=category)
+        if form.is_valid():
+            try:
+                form.save()
+            except IntegrityError:
+                form.add_error(
+                    None,
+                    'Unable to save this category. Please check the name and try again.',
+                )
+            else:
+                action = 'updated' if is_edit else 'added'
+                messages.success(request, f'Category {action} successfully.')
+                return redirect('category_list')
+        messages.error(request, 'Please correct the errors below.')
+    else:
+        form = CategoryForm(instance=category)
+
+    return render(
+        request,
+        'expenses/category_form.html',
+        {
+            'form': form,
+            'category': category,
+            'page_title': 'Edit Category' if is_edit else 'Add Category',
+            'is_edit': is_edit,
+        },
+    )
+
+
+@login_required
+def category_create(request):
+    return _handle_category_form(request)
+
+
+@login_required
+def category_edit(request, pk):
+    category = get_object_or_404(Category, pk=pk)
+    return _handle_category_form(request, category=category)
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def category_delete(request, pk):
+    category = get_object_or_404(Category, pk=pk)
+    expense_count = category.expenses.count()
+
+    if request.method == 'POST':
+        if expense_count > 0:
+            messages.error(
+                request,
+                f'Cannot delete "{category.name}" while {expense_count} expense(s) are using it.',
+            )
+            return redirect('category_list')
+        try:
+            category.delete()
+        except ProtectedError:
+            messages.error(
+                request,
+                f'Cannot delete "{category.name}" while expenses are using it.',
+            )
+            return redirect('category_list')
+        messages.success(request, 'Category deleted successfully.')
+        return redirect('category_list')
+
+    return render(
+        request,
+        'expenses/category_confirm_delete.html',
+        {
+            'category': category,
+            'expense_count': expense_count,
+            'page_title': 'Delete Category',
         },
     )
