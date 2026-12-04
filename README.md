@@ -40,7 +40,7 @@ For a larger production application with higher concurrency and growing data req
 
 ```bash
 git clone <YOUR_REPOSITORY_URL>
-cd expense_tracker
+cd ExpenseTracker
 ```
 
 **2. Create and activate a virtual environment**
